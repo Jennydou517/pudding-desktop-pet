@@ -27,7 +27,14 @@ Add-Type -Path (Join-Path $PSScriptRoot 'PuddingMotion.cs') -ReferencedAssemblie
                 </RadialGradientBrush>
             </Ellipse.Fill>
         </Ellipse>
-        <Path Fill="Transparent" AutomationProperties.Name="布丁"
+        <Path x:Name="SeatedHit" Fill="Transparent" AutomationProperties.Name="布丁"
+              Data="M 92,48 C 91,21 96,5 108,5 C 115,5 125,14 130,24
+                    C 138,22 145,23 152,24 C 159,15 169,5 174,5 C 185,6 188,28 185,48
+                    C 199,66 195,87 180,96 L 166,97 C 173,112 178,121 178,128
+                    C 186,135 190,147 189,157 L 202,144 C 216,132 225,151 210,165
+                    C 205,173 192,176 176,174 L 104,176 C 84,170 84,143 97,128
+                    C 97,113 104,103 107,96 C 87,88 81,66 92,48 Z"/>
+        <Path x:Name="ReachHit" Visibility="Collapsed" Fill="Transparent" AutomationProperties.Name="布丁"
               Data="M 50,89 C 54,42 59,22 69,25 L 98,44 L 116,43 L 138,24
                     C 147,15 156,42 155,65 C 193,67 209,87 221,126
                     C 242,132 257,118 268,127 C 284,142 246,164 218,158
@@ -54,7 +61,14 @@ Add-Type -Path (Join-Path $PSScriptRoot 'PuddingMotion.cs') -ReferencedAssemblie
                         HorizontalAlignment="Center" CornerRadius="2" Background="#B98261"/>
             </Grid>
         </Border>
-        <Image x:Name="Pet" Width="290" Height="217" IsHitTestVisible="False"/>
+        <Image x:Name="Pet" Width="290" Height="217" IsHitTestVisible="False"
+               RenderTransformOrigin=".48,.78">
+            <Image.RenderTransform>
+                <RotateTransform x:Name="HeadTilt"/>
+            </Image.RenderTransform>
+        </Image>
+        <Image x:Name="TypingLayer" Width="290" Height="217" IsHitTestVisible="False" Opacity="0"
+               RenderTransformOrigin=".48,.78"/>
         <Canvas x:Name="Labels" IsHitTestVisible="False"/>
     </Canvas>
 </Window>
@@ -63,21 +77,31 @@ $reader = New-Object System.Xml.XmlNodeReader $layout
 $window = [Windows.Markup.XamlReader]::Load($reader)
 $stage = $window.FindName('Stage')
 $pet = $window.FindName('Pet')
+$typingLayer = $window.FindName('TypingLayer')
+$headTilt = $window.FindName('HeadTilt')
+$seatedHit = $window.FindName('SeatedHit')
+$reachHit = $window.FindName('ReachHit')
 $keys = $window.FindName('Keys')
 $labels = $window.FindName('Labels')
 $mouseWheel = $window.FindName('MouseWheel')
 $mouseLeft = $window.FindName('MouseLeft')
 $mouseRight = $window.FindName('MouseRight')
 
-$image = New-Object Windows.Media.Imaging.BitmapImage
-$image.BeginInit()
-$image.UriSource = [Uri](Join-Path $PSScriptRoot 'pudding.png')
-$image.CacheOption = 'OnLoad'
-$image.EndInit()
-$image.Freeze()
-$paws = [Pudding.Forepaws]::new($image)
-$pet.Source = $paws.Image
-$paws.Move(2, -10, 0, -4)
+function Open-PetTexture($name) {
+    $texture = [Windows.Media.Imaging.BitmapImage]::new()
+    $texture.BeginInit()
+    $texture.UriSource = [Uri](Join-Path $PSScriptRoot $name)
+    $texture.CacheOption = 'OnLoad'
+    $texture.EndInit()
+    $texture.Freeze()
+    return $texture
+}
+$seatedPose = [Pudding.PetPose]::new((Open-PetTexture 'pudding-seated.png'), $true)
+$reachPose = [Pudding.PetPose]::new((Open-PetTexture 'pudding.png'), $false)
+$pet.Source = $seatedPose.Image
+$typingArms = [Pudding.TypingArms]::new()
+$typingLayer.Source = $typingArms.Image
+$typingLayer.RenderTransform = $headTilt
 
 $normalKey = [Windows.Media.BrushConverter]::new().ConvertFromString('#EBD3AC')
 $activeKey = [Windows.Media.BrushConverter]::new().ConvertFromString('#E99167')
@@ -128,37 +152,61 @@ function Show-InputLabel($inputEvent, $at, $serial) {
     $tag.CornerRadius = [Windows.CornerRadius]::new(7)
     $tag.Padding = [Windows.Thickness]::new(7, 2, 7, 2)
     $baseline = if ($mouse) { 142 } else { 134 }
-    [Windows.Controls.Canvas]::SetLeft($tag, $(if ($mouse) { 8 + 47 * ($serial % 2) } else { 64 + 36 * ($serial % 3) }))
+    [Windows.Controls.Canvas]::SetLeft($tag, $(if ($mouse) { 8 + 47 * ($serial % 2) } else { 98 + 32 * ($serial % 3) }))
     [Windows.Controls.Canvas]::SetTop($tag, $baseline)
     $tag.Tag = @{ At = $at; Baseline = $baseline }
     [void]$labels.Children.Add($tag)
 }
 
-function Update-Pose($inputEvent, [double]$progress, [bool]$secondPaw) {
-    $targetX = if ($inputEvent.Kind -eq [Pudding.InputKind]::Key) { 25 } else { -17 }
-    $targetY = if ($inputEvent.Kind -eq [Pudding.InputKind]::Key) { 8 } else { 17 }
-    $restX = 2
-    $restY = -10
-    if ($secondPaw) {
-        $targetX = 5
-        $targetY = 18
-        $restX = 0
-        $restY = -4
-    }
+function Ease-Motion([double]$fraction) {
+    $t = [Math]::Min(1, [Math]::Max(0, $fraction))
+    return $t * $t * (3 - 2 * $t)
+}
+
+function Update-Reach([double]$progress) {
     if ($progress -lt .45) {
-        $approach = $progress / .45
-        $x = $restX + ($targetX - $restX) * $approach
-        $y = $restY + ($targetY - $restY) * $approach - 11 * [Math]::Sin([Math]::PI * $approach)
+        $approach = Ease-Motion ($progress / .45)
+        $x = 2 - 19 * $approach
+        $y = -10 + 27 * $approach - 9 * [Math]::Sin([Math]::PI * $approach)
     } else {
-        $return = ($progress - .45) / .55
-        $x = $targetX + ($restX - $targetX) * $return
-        $y = $targetY + ($restY - $targetY) * $return - 6 * [Math]::Sin([Math]::PI * $return)
+        $return = Ease-Motion (($progress - .45) / .55)
+        $x = -17 + 19 * $return
+        $y = 17 - 27 * $return
     }
+    $reachPose.Reach($x, $y)
+}
+
+function Update-Typing([double]$ready, [double]$progress, [bool]$secondPaw) {
+    $strike = 0
+    if ($progress -ge 0 -and $progress -lt .17) {
+        $strike = -.15 * (Ease-Motion ($progress / .17))
+    } elseif ($progress -ge .17 -and $progress -lt .45) {
+        $strike = -.15 + 1.15 * (Ease-Motion (($progress - .17) / .28))
+    } elseif ($progress -ge .45) {
+        $strike = 1 - (Ease-Motion (($progress - .45) / .46))
+    }
+    $recoil = -.045 * [Math]::Max(0, $strike)
     if ($secondPaw) {
-        $paws.Move(2, -10, $x, $y)
+        $typingArms.Draw($ready, $recoil, $strike)
     } else {
-        $paws.Move($x, $y, 0, -4)
+        $typingArms.Draw($ready, $strike, $recoil)
     }
+    $typingLayer.Opacity = $ready
+    $headTilt.Angle = $(if ($secondPaw) { .75 * $strike } else { -.75 * $strike })
+}
+
+function Update-Gaze($pose, $cursor) {
+    $targetX = 0
+    $targetY = 0
+    if ($null -ne $cursor) {
+        $direction = $cursor - $pose.EyeCenter
+        $distance = [Math]::Max(63, $direction.Length)
+        $targetX = $direction.X / $distance
+        $targetY = $direction.Y / $distance
+    }
+    $state.LookX += .25 * ($targetX - $state.LookX)
+    $state.LookY += .25 * ($targetY - $state.LookY)
+    $pose.Look($state.LookX, $state.LookY)
 }
 
 if ($SmokeTest) {
@@ -166,7 +214,7 @@ if ($SmokeTest) {
     $stage.Measure($size)
     $stage.Arrange([Windows.Rect]::new($size))
     $stage.UpdateLayout()
-    if ($image.PixelWidth -lt 1 -or $caps.Count -ne 61 -or
+    if ($pet.Source -ne $seatedPose.Image -or $caps.Count -ne 61 -or
         [Windows.Controls.Canvas]::GetTop($caps['h']) -eq [Windows.Controls.Canvas]::GetTop($caps['i'])) {
         throw '桌宠图片或键盘加载失败。'
     }
@@ -186,6 +234,8 @@ $state = @{
     Feed = $null; Action = $null; Start = 0; Duration = 0; Impact = $false
     Serial = 0; MouseDown = $null; Highlight = $null
     SecondPaw = $false; NextTypingPawIsSecond = $false
+    LookX = 0.0; LookY = 0.0
+    TypingSince = -1000; TypingAt = -1000
 }
 $menu = [Windows.Controls.ContextMenu]::new()
 $typing = [Windows.Controls.MenuItem]::new()
@@ -197,6 +247,7 @@ $typing.Add_Click({
     if (-not $typing.IsChecked) {
         $state.Action = $null
         $labels.Children.Clear()
+        $state.TypingAt = -1000
     }
 })
 [void]$menu.Items.Add($typing)
@@ -261,10 +312,13 @@ $timer.Add_Tick({
         $state.SecondPaw = $false
         if ($state.Action) {
             if ($state.Action.Kind -eq 'Key') {
+                if ($now - $state.TypingAt -ge 370) { $state.TypingSince = $now }
+                $state.TypingAt = $now
                 $state.SecondPaw = $state.NextTypingPawIsSecond
                 $state.NextTypingPawIsSecond = -not $state.NextTypingPawIsSecond
                 $state.Duration = if ($state.Feed.PendingCount -ge 3) { 60 } else { 112 }
             } else {
+                $state.TypingAt = -1000
                 $state.Duration = if ($state.Feed.PendingCount -ge 3) { 80 } else { 165 }
             }
         }
@@ -275,6 +329,7 @@ $timer.Add_Tick({
     }
     $mouseLeft.Background = $mouseRight.Background = $null
     $mouseWheel.Background = $wheelColor
+    $reaching = $state.Action -and $state.Action.Kind -ne [Pudding.InputKind]::Key
     if ($state.Action) {
         $progress = ($now - $state.Start) / $state.Duration
         if ($progress -ge .45 -and -not $state.Impact) {
@@ -283,7 +338,15 @@ $timer.Add_Tick({
             Show-InputLabel $state.Action $now ($state.Serial++)
             $state.Impact = $true
         }
-        Update-Pose $state.Action $progress $state.SecondPaw
+        if ($reaching) {
+            Update-Reach $progress
+            $typingLayer.Opacity = 0
+            $headTilt.Angle = 0
+        } else {
+            $state.TypingAt = $now
+            $ready = Ease-Motion (($now - $state.TypingSince) / 38)
+            Update-Typing $ready $progress $state.SecondPaw
+        }
         if ($progress -ge .37 -and $progress -le .8) {
             switch ($state.Action.Kind) {
                 'Key' {
@@ -299,8 +362,21 @@ $timer.Add_Tick({
             }
         }
     } else {
-        $paws.Move(2, -10, 0, -4)
+        $ready = 1 - (Ease-Motion (($now - $state.TypingAt - 205) / 165))
+        Update-Typing $ready -1 $false
     }
+    $visiblePose = if ($reaching) { $reachPose } else { $seatedPose }
+    if ($pet.Source -ne $visiblePose.Image) {
+        $pet.Source = $visiblePose.Image
+        $reachHit.Visibility = if ($reaching) { 'Visible' } else { 'Collapsed' }
+        $seatedHit.Visibility = if ($reaching) { 'Collapsed' } else { 'Visible' }
+    }
+    $cursor = $null
+    if ($typing.IsChecked -and $stage.IsLoaded) {
+        $screen = [Pudding.InputFeed]::CursorPosition()
+        if ($null -ne $screen) { $cursor = $stage.PointFromScreen($screen) }
+    }
+    Update-Gaze $visiblePose $cursor
 })
 $window.Add_SourceInitialized({
     $interop = [Windows.Interop.WindowInteropHelper]::new($window)
