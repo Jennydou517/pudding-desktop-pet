@@ -41,6 +41,7 @@ namespace Pudding
         private bool rightShift;
         private bool capsLock;
         private bool capsHeld;
+        private ushort heldMouseButtons;
 
         public InputFeed(IntPtr hwnd)
         {
@@ -69,6 +70,7 @@ namespace Pudding
         public int PendingCount { get { return pending.Count; } }
         public PetInput Peek() { return pending.Count == 0 ? null : pending.Peek(); }
         public Action KeySound { get; set; }
+        public bool MouseButtonHeld { get { return heldMouseButtons != 0; } }
 
         public static Point? CursorPosition()
         {
@@ -122,9 +124,11 @@ namespace Pudding
                     Enqueue(new PetInput(InputKind.Key, KeyLabel(key, scan, flags, leftShift || rightShift, capsLock)));
                 }
             }
-            else if (kind == 0 && enabled)
+            else if (kind == 0)
             {
                 ushort buttons = BitConverter.ToUInt16(packet, HeaderSize + 4);
+                heldMouseButtons = (ushort)((heldMouseButtons | (buttons & 0x15)) & ~((buttons >> 1) & 0x15));
+                if (!enabled) return;
                 if ((buttons & 0x01) != 0) Enqueue(new PetInput(InputKind.LeftClick, "左键"));
                 if ((buttons & 0x04) != 0) Enqueue(new PetInput(InputKind.RightClick, "右键"));
                 if ((buttons & 0x10) != 0) Enqueue(new PetInput(InputKind.MiddleClick, "中键"));
@@ -360,6 +364,7 @@ namespace Pudding
         private readonly byte[][] frames = new byte[FrameCount + 1][];
         private readonly byte[][][] expressions = new byte[4][][];
         private readonly byte[] output = new byte[Stride * Height];
+        private readonly byte[] contactOutput = new byte[Stride * Height];
         private readonly Dictionary<int, float[]> motion = new Dictionary<int, float[]>();
         // Face, moving forepaw, supporting forepaw. Points share the stage coordinate system.
         private static readonly Point[][] Anchors =
@@ -377,6 +382,8 @@ namespace Pudding
         private int previousTo = -2;
         private int previousMix = -1;
         private int previousExpression = -1;
+        private double previousMouseX;
+        private double previousMouseY;
 
         public SpriteSequence(BitmapSource atlas, BitmapSource idle)
         {
@@ -414,20 +421,30 @@ namespace Pudding
 
         public void Show(int from, int to, double progress, double closure)
         {
+            Show(from, to, progress, closure, 0, 0);
+        }
+
+        public void Show(int from, int to, double progress, double closure, double mouseX, double mouseY)
+        {
             int first = from < 0 ? FrameCount : from;
             int second = to < 0 ? FrameCount : to;
             int mix = (int)Math.Round(256 * Math.Max(0, Math.Min(1, progress)));
             int expression = (int)Math.Round(6 * Math.Max(0, Math.Min(1, closure)));
-            if (first == previousFrom && second == previousTo && mix == previousMix && expression == previousExpression) return;
+            mouseX = Math.Round(mouseX * 4) / 4;
+            mouseY = Math.Round(mouseY * 4) / 4;
+            if (first == previousFrom && second == previousTo && mix == previousMix &&
+                expression == previousExpression && mouseX == previousMouseX && mouseY == previousMouseY) return;
             previousFrom = first;
             previousTo = second;
             previousMix = mix;
             previousExpression = expression;
+            previousMouseX = mouseX;
+            previousMouseY = mouseY;
             byte[] a = SelectFrame(first, expression);
             byte[] b = SelectFrame(second, expression);
             if (first == second || mix == 0 || mix == 256)
             {
-                Image.WritePixels(Bounds, mix == 256 ? b : a, Stride, 0);
+                WriteFrame(mix == 256 ? b : a, mouseX, mouseY, closure);
                 return;
             }
             float[] flow = Motion(first, second);
@@ -452,7 +469,72 @@ namespace Pudding
                     }
                 }
             }
-            Image.WritePixels(Bounds, output, Stride, 0);
+            WriteFrame(output, mouseX, mouseY, closure);
+        }
+
+        private void WriteFrame(byte[] source, double mouseX, double mouseY, double closure)
+        {
+            if (mouseX == 0 && mouseY == 0)
+            {
+                Image.WritePixels(Bounds, source, Stride, 0);
+                return;
+            }
+            Buffer.BlockCopy(source, 0, contactOutput, 0, source.Length);
+            // Pin the shoulder and supporting paw while the extended wrist follows the mouse.
+            for (int y = 115; y < 201; y++)
+            {
+                double lowerArm = Ramp(116, 166, y);
+                for (int x = 0; x < 76; x++)
+                {
+                    double weight = lowerArm * (1 - Ramp(38, 75, x));
+                    Resample(source, x, y, x - mouseX * weight, y - mouseY * weight);
+                }
+            }
+
+            if (closure < .6)
+            {
+                MoveContactEye(source, 46, 87, 11, 13, mouseX, mouseY);
+                MoveContactEye(source, 81, 83, 13, 14, mouseX, mouseY);
+            }
+            Image.WritePixels(Bounds, contactOutput, Stride, 0);
+        }
+
+        private void MoveContactEye(byte[] source, int cx, int cy, int rx, int ry, double mouseX, double mouseY)
+        {
+            for (int y = cy - ry; y <= cy + ry; y++)
+            {
+                for (int x = cx - rx; x <= cx + rx; x++)
+                {
+                    double u = (x - cx) / (double)rx;
+                    double v = (y - cy) / (double)ry;
+                    double weight = 1 - Ramp(.48, 1, u * u + v * v);
+                    if (weight == 0) continue;
+                    Resample(source, x, y, x - mouseX * .46 * weight, y - mouseY * .49 * weight);
+                }
+            }
+        }
+
+        private void Resample(byte[] source, int x, int y, double sx, double sy)
+        {
+            int destination = (y * Width + x) * 4;
+            if (sx < 0 || sx >= Width - 1 || sy < 0 || sy >= Height - 1)
+            {
+                Array.Clear(contactOutput, destination, 4);
+                return;
+            }
+            int ix = (int)sx;
+            int iy = (int)sy;
+            double fx = sx - ix;
+            double fy = sy - iy;
+            int origin = (iy * Width + ix) * 4;
+            for (int channel = 0; channel < 4; channel++)
+            {
+                int a = origin + channel;
+                int b = a + Stride;
+                double top = source[a] + fx * (source[a + 4] - source[a]);
+                double bottom = source[b] + fx * (source[b + 4] - source[b]);
+                contactOutput[destination + channel] = (byte)Math.Round(top + fy * (bottom - top));
+            }
         }
 
         private byte[] RestOtherPaw(byte[] working)

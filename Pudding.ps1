@@ -165,14 +165,32 @@ function Ease-Motion([double]$fraction) {
     return $t * $t * (3 - 2 * $t)
 }
 
-function Show-Sprite([int[]]$frames, [double[]]$stops, [double]$position, [double]$closure = 0) {
+function Show-Sprite([int[]]$frames, [double[]]$stops, [double]$position, [double]$closure = 0,
+                     [double]$mouseX = 0, [double]$mouseY = 0) {
     for ($index = 1; $index -lt $frames.Count; $index++) {
         if ($position -gt $stops[$index]) { continue }
         $fraction = ($position - $stops[$index - 1]) / ($stops[$index] - $stops[$index - 1])
-        $sequence.Show($frames[$index - 1], $frames[$index], (Ease-Motion $fraction), $closure)
+        $sequence.Show($frames[$index - 1], $frames[$index], (Ease-Motion $fraction), $closure, $mouseX, $mouseY)
         return
     }
     $sequence.Show($frames[-1], $frames[-1], 0, $closure)
+}
+
+function Get-DesktopPointer {
+    if (-not $stage.IsLoaded) { return }
+    $screen = [Pudding.InputFeed]::CursorPosition()
+    if ($null -ne $screen) { return $stage.PointFromScreen($screen) }
+}
+
+function Update-MouseTracking {
+    $pointer = Get-DesktopPointer
+    if ($null -eq $pointer) { return }
+    if ($null -eq $state.MouseOrigin) { $state.MouseOrigin = $pointer }
+    $delta = $pointer - $state.MouseOrigin
+    $targetX = [Math]::Min(7, [Math]::Max(-7, $delta.X * .17))
+    $targetY = [Math]::Min(4, [Math]::Max(-4, $delta.Y * .15))
+    $state.TrackMouseX += .36 * ($targetX - $state.TrackMouseX)
+    $state.TrackMouseY += .36 * ($targetY - $state.TrackMouseY)
 }
 
 function Show-TypingStroke([double]$time) {
@@ -249,6 +267,8 @@ $state = @{
     TypingAt = -1000; ColdStart = $true; ReachFrom = -1; TypingCount = 0; ReadyFrame = 10
     HoldUntil = 0; MousePulseTo = 0; MouseButton = $null
     MouseShift = 0.0; MouseShiftAtContact = 0.0
+    MouseOrigin = $null; TrackMouseX = 0.0; TrackMouseY = 0.0
+    ContactMouseX = 0.0; ContactMouseY = 0.0; MouseReturning = $false
 }
 $menu = [Windows.Controls.ContextMenu]::new()
 $soundSettings = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PuddingDesktopPet/sound.txt'
@@ -341,6 +361,9 @@ $timer.Add_Tick({
         $tag.Opacity = [Math]::Min(1, (550 - $age) / 180)
     }
     if ($state.Action -and $state.Impact) {
+        if ($state.Action.Kind -ne 'Key' -and $state.Feed.MouseButtonHeld -and -not $state.MouseReturning) {
+            $state.HoldUntil = [Math]::Max($state.HoldUntil, $now + 145)
+        }
         $deadline = if ($state.Action.Kind -eq 'Key') { $state.Start + $state.Duration } else { $state.HoldUntil + 385 }
         if ($now -ge $deadline) { $state.Action = $null }
     }
@@ -366,6 +389,10 @@ $timer.Add_Tick({
                 $state.TypingAt = -1000
                 $state.HoldUntil = 0
                 $state.MousePulseTo = 0
+                $state.MouseOrigin = Get-DesktopPointer
+                $state.TrackMouseX = $state.TrackMouseY = 0.0
+                $state.ContactMouseX = $state.ContactMouseY = 0.0
+                $state.MouseReturning = $false
             }
         }
     }
@@ -378,6 +405,7 @@ $timer.Add_Tick({
     $reaching = $state.Action -and $state.Action.Kind -ne [Pudding.InputKind]::Key
     $desired = $sequence.Image
     $shift = 0.0
+    $mouseX = $mouseY = 0.0
     if ($reaching) {
         $elapsed = $now - $state.Start
         if (-not $state.Impact -and $elapsed -ge 450) {
@@ -398,7 +426,10 @@ $timer.Add_Tick({
                 $shift = 1 - .66 * (Ease-Motion (($contactAge - 45) / 105))
             }
             $focus = .34 * (1 - (Ease-Motion ($contactAge / 125)))
-            Show-Sprite @(9, 9) @(0, 1) 0 $focus
+            Update-MouseTracking
+            $mouseX = $state.ContactMouseX = $state.TrackMouseX - 4.5 * $shift
+            $mouseY = $state.ContactMouseY = $state.TrackMouseY + 2.7 * $shift
+            Show-Sprite @(9, 9) @(0, 1) 0 $focus ($mouseX / $pet.RenderTransform.ScaleX) ($mouseY / $pet.RenderTransform.ScaleY)
             if ($now -lt $state.MousePulseTo) {
                 switch ($state.MouseButton) {
                     'LeftClick' { $mouseLeft.Background = $activeKey }
@@ -407,9 +438,13 @@ $timer.Add_Tick({
                 }
             }
         } else {
+            $state.MouseReturning = $true
             $return = ($now - $state.HoldUntil) / 385
-            $shift = .34 * (1 - (Ease-Motion ($return / .55)))
-            Show-Sprite @(9, 8, 7, 6, -1) @(0, .25, .5, .75, 1) $return
+            $release = 1 - (Ease-Motion ($return / .25))
+            $shift = .34 * $release
+            $mouseX = $state.ContactMouseX * $release
+            $mouseY = $state.ContactMouseY * $release
+            Show-Sprite @(9, 8, 7, 6, -1) @(0, .25, .5, .75, 1) $return 0 ($mouseX / $pet.RenderTransform.ScaleX) ($mouseY / $pet.RenderTransform.ScaleY)
         }
     } elseif ($state.Action) {
         $state.TypingAt = $now
@@ -437,17 +472,15 @@ $timer.Add_Tick({
     } else {
         $desired = $seatedPose.Image
         $cursor = $null
-        if ($typing.IsChecked -and $stage.IsLoaded) {
-            $screen = [Pudding.InputFeed]::CursorPosition()
-            if ($null -ne $screen) {
-                $cursor = $pet.RenderTransform.Inverse.Transform($stage.PointFromScreen($screen))
-            }
+        if ($typing.IsChecked) {
+            $pointer = Get-DesktopPointer
+            if ($null -ne $pointer) { $cursor = $pet.RenderTransform.Inverse.Transform($pointer) }
         }
         Update-Gaze $seatedPose $cursor
     }
     $state.MouseShift = $shift
-    $mouseNudge.X = -4.5 * $shift
-    $mouseNudge.Y = 2.7 * $shift
+    $mouseNudge.X = $mouseX
+    $mouseNudge.Y = $mouseY
     $mouseTilt.Angle = 21 + 6 * $shift
     if ($pet.Source -ne $desired) { $pet.Source = $desired }
     $reachHit.Visibility = if ($reaching) { 'Visible' } else { 'Collapsed' }
