@@ -49,7 +49,10 @@ Add-Type -Path @((Join-Path $PSScriptRoot 'PuddingMotion.cs'), (Join-Path $PSScr
                 Background="#ABD0A0" BorderBrush="#624333" BorderThickness="2,1,2,3"
                 RenderTransformOrigin=".5,.5">
             <Border.RenderTransform>
-                <SkewTransform AngleX="-19"/>
+                <TransformGroup>
+                    <SkewTransform AngleX="-19"/>
+                    <RotateTransform Angle="180"/>
+                </TransformGroup>
             </Border.RenderTransform>
             <Canvas x:Name="Keys" Background="#FFF1D7"/>
         </Border>
