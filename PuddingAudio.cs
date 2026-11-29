@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 
 namespace Pudding
@@ -9,6 +11,7 @@ namespace Pudding
     {
         private const int SampleRate = 22050;
         private const int BufferSamples = 220;
+        private const int SamplesPerKey = 1792;
         private const uint CallbackEvent = 0x00050000;
         private readonly object gate = new object();
         private readonly AutoResetEvent wake = new AutoResetEvent(false);
@@ -22,13 +25,45 @@ namespace Pudding
         private bool enabled;
         private bool disposed;
 
-        public DesktopSounds(bool enabled)
+        public DesktopSounds(bool enabled, string keyboardRecording)
         {
             this.enabled = enabled;
-            for (int i = 0; i < keys.Length; i++) keys[i] = Render(440 + i * 34, 110 + i * 13, true);
+            if (!LoadKeyboardRecording(keyboardRecording))
+                for (int i = 0; i < keys.Length; i++) keys[i] = Render(440 + i * 34, 110 + i * 13, true);
             clicks[0] = Render(730, 217, false);
             clicks[1] = Render(860, 253, false);
             clicks[2] = Render(570, 269, false);
+        }
+
+        private bool LoadKeyboardRecording(string path)
+        {
+            try
+            {
+                using (var reader = new BinaryReader(File.OpenRead(path)))
+                {
+                    // The bundled WAV stores four equal-length, independently playable clips.
+                    byte[] header = reader.ReadBytes(44);
+                    int bytes = keys.Length * SamplesPerKey * sizeof(short);
+                    if (header.Length != 44 || reader.BaseStream.Length != 44 + bytes ||
+                        Encoding.ASCII.GetString(header, 0, 4) != "RIFF" ||
+                        Encoding.ASCII.GetString(header, 8, 8) != "WAVEfmt " ||
+                        BitConverter.ToInt32(header, 16) != 16 || BitConverter.ToInt16(header, 20) != 1 ||
+                        BitConverter.ToInt16(header, 22) != 1 || BitConverter.ToInt32(header, 24) != SampleRate ||
+                        BitConverter.ToInt16(header, 34) != 16 || Encoding.ASCII.GetString(header, 36, 4) != "data" ||
+                        BitConverter.ToInt32(header, 40) != bytes)
+                        return false;
+
+                    for (int i = 0; i < keys.Length; i++)
+                    {
+                        var clip = new short[SamplesPerKey];
+                        for (int j = 0; j < clip.Length; j++) clip[j] = reader.ReadInt16();
+                        keys[i] = clip;
+                    }
+                    return true;
+                }
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
         }
 
         public bool Enabled

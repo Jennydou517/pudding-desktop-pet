@@ -260,7 +260,7 @@ try {
 } catch [IO.IOException], [UnauthorizedAccessException] {
     # Settings are optional on restricted Windows accounts.
 }
-$sounds = [Pudding.DesktopSounds]::new($soundEnabled)
+$sounds = [Pudding.DesktopSounds]::new($soundEnabled, (Join-Path $PSScriptRoot 'keyboard-mx-brown.wav'))
 $typing = [Windows.Controls.MenuItem]::new()
 $typing.Header = '跟随键盘和鼠标'
 $typing.IsCheckable = $typing.IsChecked = $true

@@ -14,3 +14,5 @@
 适用于 Windows 10 / 11，使用系统自带的 Windows PowerShell。本机输入只用于即时动画，不会保存或上传。标签显示的是按键，比如拼音输入时会显示敲过的字母。
 
 打字和摸鼠标使用审核过的动作帧，过渡时对齐脸部和前爪的位置。坐姿和动作帧沿用布丁的暖杏色、白色花纹和大爪子。
+
+键盘音效来自 majod 的 CC0 实录，剪成四个单次敲击片段，转换为单声道并调整了音量。[Mechanical Keyboard Cherry MX Brown](https://freesound.org/people/majod/sounds/400167/)
