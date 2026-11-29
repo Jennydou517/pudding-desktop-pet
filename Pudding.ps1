@@ -58,7 +58,7 @@ Add-Type -Path @((Join-Path $PSScriptRoot 'PuddingMotion.cs'), (Join-Path $PSScr
                 RenderTransformOrigin=".5,.5">
             <Border.RenderTransform>
                 <TransformGroup>
-                    <RotateTransform x:Name="MouseTilt" Angle="60"/>
+                    <RotateTransform x:Name="MouseTilt" Angle="240"/>
                     <TranslateTransform x:Name="MouseNudge"/>
                 </TransformGroup>
             </Border.RenderTransform>
