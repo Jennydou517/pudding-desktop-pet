@@ -158,28 +158,36 @@ function Ease-Motion([double]$fraction) {
     return $t * $t * (3 - 2 * $t)
 }
 
-function Show-Sprite([int[]]$frames, [double[]]$stops, [double]$position) {
+function Show-Sprite([int[]]$frames, [double[]]$stops, [double]$position, [double]$closure = 0) {
     for ($index = 1; $index -lt $frames.Count; $index++) {
         if ($position -gt $stops[$index]) { continue }
         $fraction = ($position - $stops[$index - 1]) / ($stops[$index] - $stops[$index - 1])
-        $sequence.Show($frames[$index - 1], $frames[$index], (Ease-Motion $fraction))
+        $sequence.Show($frames[$index - 1], $frames[$index], (Ease-Motion $fraction), $closure)
         return
     }
-    $sequence.Show($frames[-1], $frames[-1], 0)
+    $sequence.Show($frames[-1], $frames[-1], 0, $closure)
 }
 
 function Show-TypingStroke([double]$time) {
+    if ($state.TypingCount -le 2) {
+        $start = if ($state.ColdStart) { -1 } else { 10 }
+        Show-Sprite @($start, 10, 11, 12, 10) @(0, .28, .55, .82, 1) $time
+        return
+    }
     $press = if ($state.SecondPaw) { 4 } else { 2 }
     $recovery = if ($state.SecondPaw) { 5 } else { 3 }
-    if ($state.ColdStart) {
-        Show-Sprite @(-1, 0, 1, $press, $recovery, 1) @(0, .16, .32, .55, .81, 1) $time
+    if ($state.TypingCount -eq 3) {
+        Show-Sprite @(10, 1, $press, $recovery, 1) @(0, .26, .55, .81, 1) $time
     } else {
         Show-Sprite @(1, $press, $recovery, 1) @(0, .55, .81, 1) $time
     }
 }
 
 function Show-MouseReach([double]$time) {
-    Show-Sprite @($state.ReachFrom, 6, 7, 8, 9) @(0, .25, .49, .75, 1) $time
+    # A brief concentrated squint, then a blink as the paw sweeps forward.
+    $squint = .23 * [Math]::Sin([Math]::PI * $time)
+    $blink = 1 - (Ease-Motion ([Math]::Abs($time - .73) / .17))
+    Show-Sprite @($state.ReachFrom, 6, 7, 8, 9) @(0, .25, .49, .75, 1) $time ([Math]::Max($squint, $blink))
 }
 
 function Register-DesktopClick($inputEvent, [long]$now) {
@@ -229,7 +237,7 @@ $state = @{
     Serial = 0; MouseDown = $null; Highlight = $null
     SecondPaw = $false; NextTypingPawIsSecond = $false
     LookX = 0.0; LookY = 0.0
-    TypingAt = -1000; ColdStart = $true; ReachFrom = -1
+    TypingAt = -1000; ColdStart = $true; ReachFrom = -1; TypingCount = 0; ReadyFrame = 10
     HoldUntil = 0; MousePulseTo = 0; MouseButton = $null
 }
 $menu = [Windows.Controls.ContextMenu]::new()
@@ -309,11 +317,17 @@ $timer.Add_Tick({
             $state.Impact = $false
             $state.ColdStart = $now - $state.TypingAt -ge 285
             if ($state.Action.Kind -eq 'Key') {
-                $state.SecondPaw = $state.NextTypingPawIsSecond
-                $state.NextTypingPawIsSecond = -not $state.NextTypingPawIsSecond
+                if ($state.ColdStart) {
+                    $state.TypingCount = 0
+                    $state.NextTypingPawIsSecond = $true
+                }
+                $state.TypingCount++
+                $state.ReadyFrame = if ($state.TypingCount -le 2) { 10 } else { 1 }
+                $state.SecondPaw = $state.TypingCount -gt 2 -and $state.NextTypingPawIsSecond
+                if ($state.TypingCount -gt 2) { $state.NextTypingPawIsSecond = -not $state.NextTypingPawIsSecond }
                 $state.Duration = if ($state.ColdStart) { 166 } elseif ($state.Feed.PendingCount -ge 3) { 83 } else { 122 }
             } else {
-                $state.ReachFrom = if ($state.ColdStart) { -1 } else { 1 }
+                $state.ReachFrom = if ($state.ColdStart) { -1 } else { $state.ReadyFrame }
                 $state.TypingAt = -1000
                 $state.HoldUntil = 0
                 $state.MousePulseTo = 0
@@ -341,7 +355,9 @@ $timer.Add_Tick({
             if ($next -and $next.Kind -ne 'Key' -and $now -ge $state.MousePulseTo) {
                 Register-DesktopClick ($state.Feed.Read()) $now
             }
-            Show-Sprite @(9, 9) @(0, 1) 0
+            $contactAge = $now - ($state.MousePulseTo - 105)
+            $focus = .34 * (1 - (Ease-Motion ($contactAge / 125)))
+            Show-Sprite @(9, 9) @(0, 1) 0 $focus
             if ($now -lt $state.MousePulseTo) {
                 switch ($state.MouseButton) {
                     'LeftClick' { $mouseLeft.Background = $activeKey }
@@ -370,7 +386,7 @@ $timer.Add_Tick({
             }
         }
     } elseif ($now - $state.TypingAt -lt 285) {
-        Show-Sprite @(1, 0, -1) @(0, .65, 1) (($now - $state.TypingAt - 145) / 140)
+        Show-Sprite @($state.ReadyFrame, 0, -1) @(0, .65, 1) (($now - $state.TypingAt - 145) / 140)
     } else {
         $desired = $seatedPose.Image
         $cursor = $null

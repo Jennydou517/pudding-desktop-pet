@@ -350,9 +350,11 @@ namespace Pudding
         private const int Height = 217;
         private const int Stride = Width * 4;
         private const int Columns = 5;
-        private const int FrameCount = 10;
+        private const int AtlasFrameCount = 10;
+        private const int FrameCount = 13;
         private static readonly Int32Rect Bounds = new Int32Rect(0, 0, Width, Height);
         private readonly byte[][] frames = new byte[FrameCount + 1][];
+        private readonly byte[][][] expressions = new byte[4][][];
         private readonly byte[] output = new byte[Stride * Height];
         private readonly Dictionary<int, float[]> motion = new Dictionary<int, float[]>();
         // Face, moving forepaw, supporting forepaw. Points share the stage coordinate system.
@@ -363,18 +365,21 @@ namespace Pudding
             Points(137,66,115,113,157,160), Points(137,66,116,113,159,113),
             Points(124,76,111,133,145,170), Points(101,80,74,145,134,170),
             Points(90,85,48,153,124,170), Points(77,90,26,170,109,170),
+            Points(137,66,116,112,151,169), Points(137,66,116,160,151,169),
+            Points(137,66,115,113,151,169),
             Points(137,62,121,169,151,169)
         };
         private int previousFrom = -2;
         private int previousTo = -2;
         private int previousMix = -1;
+        private int previousExpression = -1;
 
         public SpriteSequence(BitmapSource atlas, BitmapSource idle)
         {
             if (atlas.PixelWidth != Columns * Width || atlas.PixelHeight != 2 * Height)
                 throw new ArgumentException("The motion sheet has unexpected dimensions.");
             var source = new FormatConvertedBitmap(atlas, PixelFormats.Pbgra32, null, 0);
-            for (int i = 0; i < FrameCount; i++)
+            for (int i = 0; i < AtlasFrameCount; i++)
             {
                 frames[i] = new byte[output.Length];
                 var tile = new Int32Rect(i % Columns * Width, i / Columns * Height, Width, Height);
@@ -384,6 +389,8 @@ namespace Pudding
             LowerKeyPaw(frames[4], 157);
             frames[FrameCount] = new byte[output.Length];
             CaptureIdle(idle);
+            for (int i = 0; i < 3; i++) frames[10 + i] = RestOtherPaw(frames[i + 1]);
+            PrepareExpressions();
             Image = new WriteableBitmap(Width, Height, 96, 96, PixelFormats.Pbgra32, null);
         }
 
@@ -398,20 +405,27 @@ namespace Pudding
 
         public void Show(int from, int to, double progress)
         {
+            Show(from, to, progress, 0);
+        }
+
+        public void Show(int from, int to, double progress, double closure)
+        {
             int first = from < 0 ? FrameCount : from;
             int second = to < 0 ? FrameCount : to;
             int mix = (int)Math.Round(256 * Math.Max(0, Math.Min(1, progress)));
-            if (first == previousFrom && second == previousTo && mix == previousMix) return;
+            int expression = (int)Math.Round(6 * Math.Max(0, Math.Min(1, closure)));
+            if (first == previousFrom && second == previousTo && mix == previousMix && expression == previousExpression) return;
             previousFrom = first;
             previousTo = second;
             previousMix = mix;
+            previousExpression = expression;
+            byte[] a = SelectFrame(first, expression);
+            byte[] b = SelectFrame(second, expression);
             if (first == second || mix == 0 || mix == 256)
             {
-                Image.WritePixels(Bounds, frames[mix == 256 ? second : first], Stride, 0);
+                Image.WritePixels(Bounds, mix == 256 ? b : a, Stride, 0);
                 return;
             }
-            byte[] a = frames[first];
-            byte[] b = frames[second];
             float[] flow = Motion(first, second);
             double t = mix / 256.0;
             for (int y = 0, i = 0, pixel = 0; y < Height; y++)
@@ -435,6 +449,85 @@ namespace Pudding
                 }
             }
             Image.WritePixels(Bounds, output, Stride, 0);
+        }
+
+        private byte[] RestOtherPaw(byte[] working)
+        {
+            byte[] result = (byte[])working.Clone();
+            byte[] rest = frames[FrameCount];
+            for (int y = 92; y <= 174; y++)
+            {
+                double outer = 193 - 15 * Ramp(127, 146, y);
+                for (int x = 134; x <= 193; x++)
+                {
+                    int index = (y * Width + x) * 4;
+                    double blend = Ramp(134, 142, x) * (1 - Ramp(outer - 7, outer, x))
+                        * Ramp(92, 104, y) * (1 - Ramp(164, 174, y));
+                    for (int c = 0; c < 4; c++)
+                        result[index + c] = (byte)Math.Round(working[index + c] + blend * (rest[index + c] - working[index + c]));
+                }
+            }
+            return result;
+        }
+
+        private byte[] SelectFrame(int index, int expression)
+        {
+            return expression > 0 && index >= 6 && index <= 9 ? expressions[index - 6][expression - 1] : frames[index];
+        }
+
+        private void PrepareExpressions()
+        {
+            int[][] eyes =
+            {
+                new[] { 98,76,11,12, 131,68,12,13 },
+                new[] { 71,83,10,12, 103,75,12,13 },
+                new[] { 56,92,10,12, 86,83,12,14 },
+                new[] { 46,87,11,13, 81,83,13,14 }
+            };
+            for (int i = 0; i < eyes.Length; i++)
+            {
+                byte[] open = frames[i + 6];
+                expressions[i] = new byte[6][];
+                for (int level = 1; level <= 6; level++)
+                {
+                    byte[] closed = (byte[])open.Clone();
+                    for (int eye = 0; eye < 2; eye++)
+                    {
+                        int at = eye * 4;
+                        DrawLid(open, closed, eyes[i][at], eyes[i][at + 1],
+                            eyes[i][at + 2], eyes[i][at + 3], level / 6.0);
+                    }
+                    expressions[i][level - 1] = closed;
+                }
+            }
+        }
+
+        private static void DrawLid(byte[] open, byte[] result, int cx, int cy, int rx, int ry, double closed)
+        {
+            for (int y = cy - ry - 1; y <= cy + ry + 1; y++)
+            {
+                for (int x = cx - rx - 1; x <= cx + rx + 1; x++)
+                {
+                    double dx = (x - cx) / (double)rx;
+                    double dy = (y - cy) / (double)ry;
+                    double edge = dx * dx + dy * dy;
+                    if (edge > 1.18) continue;
+                    int dst = (y * Width + x) * 4;
+                    if (open[dst + 3] < 235) continue;
+                    int above = ((cy - ry - 4) * Width + x) * 4;
+                    double lid = cy - ry + (ry * 2.25) * closed + 2.4 * dx * dx;
+                    double cover = Ramp(-1, .75, lid - y) * (1 - Ramp(.98, 1.18, edge));
+                    for (int c = 0; c < 3; c++)
+                        result[dst + c] = (byte)Math.Round(open[dst + c] + cover * (open[above + c] - open[dst + c]));
+                    double crease = closed >= .83 ? cy + 1 + 4 * dx * dx : lid;
+                    double span = .46 + .42 * closed;
+                    if (Math.Abs(dx) > span || closed < .3) continue;
+                    double ink = (1 - Ramp(.35, 1.25, Math.Abs(y - crease))) * Ramp(.24, .65, closed);
+                    result[dst] = (byte)Math.Round(result[dst] + ink * (44 - result[dst]));
+                    result[dst + 1] = (byte)Math.Round(result[dst + 1] + ink * (69 - result[dst + 1]));
+                    result[dst + 2] = (byte)Math.Round(result[dst + 2] + ink * (103 - result[dst + 2]));
+                }
+            }
         }
 
         private float[] Motion(int first, int second)
