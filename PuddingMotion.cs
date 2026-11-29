@@ -453,18 +453,18 @@ namespace Pudding
 
         private byte[] RestOtherPaw(byte[] working)
         {
-            byte[] result = (byte[])working.Clone();
             byte[] rest = frames[FrameCount];
-            for (int y = 92; y <= 174; y++)
+            byte[] result = (byte[])rest.Clone();
+            for (int y = 0; y < 176; y++)
             {
-                double outer = 193 - 15 * Ramp(127, 146, y);
-                for (int x = 134; x <= 193; x++)
+                double face = 1 - Ramp(88, 105, y);
+                double torso = Ramp(87, 103, y) * (1 - Ramp(170, 176, y));
+                for (int x = 0; x < Width; x++)
                 {
                     int index = (y * Width + x) * 4;
-                    double blend = Ramp(134, 142, x) * (1 - Ramp(outer - 7, outer, x))
-                        * Ramp(92, 104, y) * (1 - Ramp(164, 174, y));
+                    double blend = Math.Max(face, torso * (1 - Ramp(130, 141, x)));
                     for (int c = 0; c < 4; c++)
-                        result[index + c] = (byte)Math.Round(working[index + c] + blend * (rest[index + c] - working[index + c]));
+                        result[index + c] = (byte)Math.Round(rest[index + c] + blend * (working[index + c] - rest[index + c]));
                 }
             }
             return result;
@@ -538,6 +538,7 @@ namespace Pudding
             field = new float[Width * Height * 2];
             Point[] from = Anchors[first];
             Point[] to = Anchors[second];
+            bool lockRestingPaw = first >= 10 && second >= 10;
             for (int y = 0, i = 0; y < Height; y++)
             {
                 for (int x = 0; x < Width; x++)
@@ -554,8 +555,9 @@ namespace Pudding
                         dy += (to[joint].Y - from[joint].Y) * weight;
                         total += weight;
                     }
-                    field[i++] = (float)(dx / total);
-                    field[i++] = (float)(dy / total);
+                    double mobility = lockRestingPaw ? 1 - Ramp(130, 141, x) * Ramp(88, 105, y) : 1;
+                    field[i++] = (float)(dx * mobility / total);
+                    field[i++] = (float)(dy * mobility / total);
                 }
             }
             motion.Add(key, field);

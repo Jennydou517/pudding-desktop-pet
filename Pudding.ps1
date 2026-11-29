@@ -56,7 +56,12 @@ Add-Type -Path (Join-Path $PSScriptRoot 'PuddingMotion.cs') -ReferencedAssemblie
         <Border Canvas.Left="28" Canvas.Top="169" Width="26" Height="30" CornerRadius="10"
                 Background="#FFF2DC" BorderBrush="#624333" BorderThickness="1,1,1,2"
                 RenderTransformOrigin=".5,.5">
-            <Border.RenderTransform><RotateTransform Angle="21"/></Border.RenderTransform>
+            <Border.RenderTransform>
+                <TransformGroup>
+                    <RotateTransform x:Name="MouseTilt" Angle="21"/>
+                    <TranslateTransform x:Name="MouseNudge"/>
+                </TransformGroup>
+            </Border.RenderTransform>
             <Grid>
                 <Border x:Name="MouseLeft" Width="8" Height="10" Margin="3,3,0,0" CornerRadius="4,1,1,2"
                         HorizontalAlignment="Left" VerticalAlignment="Top"/>
@@ -83,6 +88,8 @@ $labels = $window.FindName('Labels')
 $mouseWheel = $window.FindName('MouseWheel')
 $mouseLeft = $window.FindName('MouseLeft')
 $mouseRight = $window.FindName('MouseRight')
+$mouseTilt = $window.FindName('MouseTilt')
+$mouseNudge = $window.FindName('MouseNudge')
 
 function Open-PetTexture($name) {
     $texture = [Windows.Media.Imaging.BitmapImage]::new()
@@ -193,6 +200,7 @@ function Show-MouseReach([double]$time) {
 function Register-DesktopClick($inputEvent, [long]$now) {
     Show-InputLabel $inputEvent $now ($state.Serial++)
     $state.MouseButton = $inputEvent.Kind
+    $state.MouseShiftAtContact = $state.MouseShift
     $state.MousePulseTo = $now + 105
     $state.HoldUntil = $now + 335
 }
@@ -239,6 +247,7 @@ $state = @{
     LookX = 0.0; LookY = 0.0
     TypingAt = -1000; ColdStart = $true; ReachFrom = -1; TypingCount = 0; ReadyFrame = 10
     HoldUntil = 0; MousePulseTo = 0; MouseButton = $null
+    MouseShift = 0.0; MouseShiftAtContact = 0.0
 }
 $menu = [Windows.Controls.ContextMenu]::new()
 $typing = [Windows.Controls.MenuItem]::new()
@@ -342,6 +351,7 @@ $timer.Add_Tick({
     $mouseWheel.Background = $wheelColor
     $reaching = $state.Action -and $state.Action.Kind -ne [Pudding.InputKind]::Key
     $desired = $sequence.Image
+    $shift = 0.0
     if ($reaching) {
         $elapsed = $now - $state.Start
         if (-not $state.Impact -and $elapsed -ge 450) {
@@ -356,6 +366,11 @@ $timer.Add_Tick({
                 Register-DesktopClick ($state.Feed.Read()) $now
             }
             $contactAge = $now - ($state.MousePulseTo - 105)
+            if ($contactAge -lt 45) {
+                $shift = $state.MouseShiftAtContact + (1 - $state.MouseShiftAtContact) * (Ease-Motion ($contactAge / 45))
+            } else {
+                $shift = 1 - .66 * (Ease-Motion (($contactAge - 45) / 105))
+            }
             $focus = .34 * (1 - (Ease-Motion ($contactAge / 125)))
             Show-Sprite @(9, 9) @(0, 1) 0 $focus
             if ($now -lt $state.MousePulseTo) {
@@ -367,6 +382,7 @@ $timer.Add_Tick({
             }
         } else {
             $return = ($now - $state.HoldUntil) / 385
+            $shift = .34 * (1 - (Ease-Motion ($return / .55)))
             Show-Sprite @(9, 8, 7, 6, -1) @(0, .25, .5, .75, 1) $return
         }
     } elseif ($state.Action) {
@@ -386,7 +402,12 @@ $timer.Add_Tick({
             }
         }
     } elseif ($now - $state.TypingAt -lt 285) {
-        Show-Sprite @($state.ReadyFrame, 0, -1) @(0, .65, 1) (($now - $state.TypingAt - 145) / 140)
+        $settle = ($now - $state.TypingAt - 145) / 140
+        if ($state.ReadyFrame -eq 10) {
+            Show-Sprite @(10, -1) @(0, 1) $settle
+        } else {
+            Show-Sprite @(1, 0, -1) @(0, .65, 1) $settle
+        }
     } else {
         $desired = $seatedPose.Image
         $cursor = $null
@@ -398,6 +419,10 @@ $timer.Add_Tick({
         }
         Update-Gaze $seatedPose $cursor
     }
+    $state.MouseShift = $shift
+    $mouseNudge.X = -4.5 * $shift
+    $mouseNudge.Y = 2.7 * $shift
+    $mouseTilt.Angle = 21 + 6 * $shift
     if ($pet.Source -ne $desired) { $pet.Source = $desired }
     $reachHit.Visibility = if ($reaching) { 'Visible' } else { 'Collapsed' }
     $seatedHit.Visibility = if ($reaching) { 'Collapsed' } else { 'Visible' }
