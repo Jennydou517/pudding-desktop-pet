@@ -18,6 +18,9 @@ Add-Type -Path (Join-Path $PSScriptRoot 'PuddingMotion.cs') -ReferencedAssemblie
         AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
         Topmost="True" ShowInTaskbar="False" ShowActivated="False"
         UseLayoutRounding="True" SnapsToDevicePixels="True">
+    <Window.Resources>
+        <ScaleTransform x:Key="PetScale" ScaleX=".88" ScaleY=".88" CenterX="137" CenterY="174"/>
+    </Window.Resources>
     <Canvas x:Name="Stage">
         <Ellipse Canvas.Left="28" Canvas.Top="185" Width="227" Height="22" IsHitTestVisible="False">
             <Ellipse.Fill>
@@ -28,6 +31,7 @@ Add-Type -Path (Join-Path $PSScriptRoot 'PuddingMotion.cs') -ReferencedAssemblie
             </Ellipse.Fill>
         </Ellipse>
         <Path x:Name="SeatedHit" Fill="Transparent" AutomationProperties.Name="布丁"
+              RenderTransform="{StaticResource PetScale}"
               Data="M 92,48 C 91,21 96,5 108,5 C 115,5 125,14 130,24
                     C 138,22 145,23 152,24 C 159,15 169,5 174,5 C 185,6 188,28 185,48
                     C 199,66 195,87 180,96 L 166,97 C 173,112 178,121 178,128
@@ -35,6 +39,7 @@ Add-Type -Path (Join-Path $PSScriptRoot 'PuddingMotion.cs') -ReferencedAssemblie
                     C 205,173 192,176 176,174 L 104,176 C 84,170 84,143 97,128
                     C 97,113 104,103 107,96 C 87,88 81,66 92,48 Z"/>
         <Path x:Name="ReachHit" Visibility="Collapsed" Fill="Transparent" AutomationProperties.Name="布丁"
+              RenderTransform="{StaticResource PetScale}"
               Data="M 50,89 C 54,42 59,22 69,25 L 98,44 L 116,43 L 138,24
                     C 147,15 156,42 155,65 C 193,67 209,87 221,126
                     C 242,132 257,118 268,127 C 284,142 246,164 218,158
@@ -48,7 +53,7 @@ Add-Type -Path (Join-Path $PSScriptRoot 'PuddingMotion.cs') -ReferencedAssemblie
             </Border.RenderTransform>
             <Canvas x:Name="Keys" Background="#FFF1D7"/>
         </Border>
-        <Border Canvas.Left="15" Canvas.Top="169" Width="26" Height="30" CornerRadius="10"
+        <Border Canvas.Left="28" Canvas.Top="169" Width="26" Height="30" CornerRadius="10"
                 Background="#FFF2DC" BorderBrush="#624333" BorderThickness="1,1,1,2"
                 RenderTransformOrigin=".5,.5">
             <Border.RenderTransform><RotateTransform Angle="21"/></Border.RenderTransform>
@@ -61,7 +66,8 @@ Add-Type -Path (Join-Path $PSScriptRoot 'PuddingMotion.cs') -ReferencedAssemblie
                         HorizontalAlignment="Center" CornerRadius="2" Background="#B98261"/>
             </Grid>
         </Border>
-        <Image x:Name="Pet" Width="290" Height="217" IsHitTestVisible="False"/>
+        <Image x:Name="Pet" Width="290" Height="217" IsHitTestVisible="False"
+               RenderTransform="{StaticResource PetScale}"/>
         <Canvas x:Name="Labels" IsHitTestVisible="False"/>
     </Canvas>
 </Window>
@@ -370,7 +376,9 @@ $timer.Add_Tick({
         $cursor = $null
         if ($typing.IsChecked -and $stage.IsLoaded) {
             $screen = [Pudding.InputFeed]::CursorPosition()
-            if ($null -ne $screen) { $cursor = $stage.PointFromScreen($screen) }
+            if ($null -ne $screen) {
+                $cursor = $pet.RenderTransform.Inverse.Transform($stage.PointFromScreen($screen))
+            }
         }
         Update-Gaze $seatedPose $cursor
     }
