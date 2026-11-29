@@ -359,7 +359,9 @@ namespace Pudding
         private const int Stride = Width * 4;
         private const int Columns = 5;
         private const int AtlasFrameCount = 10;
-        private const int FrameCount = 13;
+        private const int RestFrameStart = 13;
+        private const int RestFrameCount = 8;
+        private const int FrameCount = RestFrameStart + RestFrameCount;
         private static readonly Int32Rect Bounds = new Int32Rect(0, 0, Width, Height);
         private readonly byte[][] frames = new byte[FrameCount + 1][];
         private readonly byte[][][] expressions = new byte[4][][];
@@ -376,6 +378,10 @@ namespace Pudding
             Points(90,85,48,153,124,170), Points(77,90,26,170,109,170),
             Points(137,66,116,112,151,169), Points(137,66,119,180,151,169),
             Points(137,66,115,113,151,169),
+            Points(137,72,122,169,151,169), Points(137,59,122,169,151,169),
+            Points(137,73,125,101,151,169), Points(137,73,126,101,151,169),
+            Points(137,65,122,169,151,169), Points(137,67,122,169,151,169),
+            Points(137,75,121,116,151,169), Points(137,74,121,126,151,169),
             Points(137,62,121,169,151,169)
         };
         private int previousFrom = -2;
@@ -385,7 +391,7 @@ namespace Pudding
         private double previousMouseX;
         private double previousMouseY;
 
-        public SpriteSequence(BitmapSource atlas, BitmapSource idle)
+        public SpriteSequence(BitmapSource atlas, BitmapSource restAtlas, BitmapSource idle)
         {
             if (atlas.PixelWidth != Columns * Width || atlas.PixelHeight != 2 * Height)
                 throw new ArgumentException("The motion sheet has unexpected dimensions.");
@@ -395,6 +401,15 @@ namespace Pudding
                 frames[i] = new byte[output.Length];
                 var tile = new Int32Rect(i % Columns * Width, i / Columns * Height, Width, Height);
                 source.CopyPixels(tile, frames[i], Stride, 0);
+            }
+            if (restAtlas.PixelWidth != 4 * Width || restAtlas.PixelHeight != 2 * Height)
+                throw new ArgumentException("The resting animation sheet has unexpected dimensions.");
+            var restSource = new FormatConvertedBitmap(restAtlas, PixelFormats.Pbgra32, null, 0);
+            for (int i = 0; i < RestFrameCount; i++)
+            {
+                frames[RestFrameStart + i] = new byte[output.Length];
+                var tile = new Int32Rect(i % 4 * Width, i / 4 * Height, Width, Height);
+                restSource.CopyPixels(tile, frames[RestFrameStart + i], Stride, 0);
             }
             LowerKeyPaw(frames[2], 117, new[] { 97, 101, 106, 110, 115 }, new[] { 134, 136, 135, 131, 124 });
             LowerKeyPaw(frames[4], 157, new[] { 146, 143, 142, 146, 150 }, new[] { 181, 179, 175, 170, 164 });
@@ -409,7 +424,9 @@ namespace Pudding
 
         public void CaptureIdle(BitmapSource idle)
         {
-            var scaled = new TransformedBitmap(idle, new ScaleTransform(.5, .5));
+            BitmapSource scaled = idle.PixelWidth == Width
+                ? idle
+                : new TransformedBitmap(idle, new ScaleTransform(.5, .5));
             scaled.CopyPixels(frames[FrameCount], Stride, 0);
             previousMix = -1;
         }
@@ -624,7 +641,7 @@ namespace Pudding
             field = new float[Width * Height * 2];
             Point[] from = Anchors[first];
             Point[] to = Anchors[second];
-            bool lockRestingPaw = first >= 10 && second >= 10;
+            bool lockRestingPaw = IsOpeningPose(first) && IsOpeningPose(second);
             for (int y = 0, i = 0; y < Height; y++)
             {
                 for (int x = 0; x < Width; x++)
@@ -653,6 +670,11 @@ namespace Pudding
         private static Point[] Points(int x, int y, int px, int py, int sx, int sy)
         {
             return new[] { new Point(x, y), new Point(px, py), new Point(sx, sy) };
+        }
+
+        private static bool IsOpeningPose(int frame)
+        {
+            return frame == FrameCount || (frame >= AtlasFrameCount && frame < RestFrameStart);
         }
 
         private static void LowerKeyPaw(byte[] frame, int center, int[] leftEdge, int[] rightEdge)

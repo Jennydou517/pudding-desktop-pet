@@ -106,7 +106,9 @@ function Open-PetTexture($name) {
     return $texture
 }
 $seatedPose = [Pudding.PetPose]::new((Open-PetTexture 'pudding-seated.png'))
-$sequence = [Pudding.SpriteSequence]::new((Open-PetTexture 'pudding-actions.png'), $seatedPose.Image)
+$sequence = [Pudding.SpriteSequence]::new(
+    (Open-PetTexture 'pudding-actions.png'), (Open-PetTexture 'pudding-idle-actions.png'), $seatedPose.Image
+)
 $pet.Source = $seatedPose.Image
 
 $normalKey = [Windows.Media.BrushConverter]::new().ConvertFromString('#EBD3AC')
@@ -220,6 +222,14 @@ function Show-MouseReach([double]$time) {
     Show-Sprite @($state.ReachFrom, 6, 7, 8, 9) @(0, .25, .49, .75, 1) $time ([Math]::Max($squint, $blink))
 }
 
+function Show-AfterTyping([double]$time) {
+    if ($state.Grooming) {
+        Show-Sprite @(-1, 19, 15, 16, 16, 15, 20, -1) @(0, .17, .32, .44, .61, .71, .86, 1) $time
+    } else {
+        Show-Sprite @(-1, 13, 17, 14, 14, 17, 18, -1) @(0, .16, .29, .42, .60, .71, .86, 1) $time
+    }
+}
+
 function Register-DesktopClick($inputEvent, [long]$now) {
     Show-InputLabel $inputEvent $now ($state.Serial++)
     $sounds.Play($inputEvent.Kind)
@@ -274,6 +284,7 @@ $state = @{
     MouseShift = 0.0; MouseShiftAtContact = 0.0
     MouseOrigin = $null; TrackMouseX = 0.0; TrackMouseY = 0.0
     ContactMouseX = 0.0; ContactMouseY = 0.0; MouseReturning = $false
+    AfterTypingPending = $false; AfterTypingStart = -1; Grooming = $false; NextGroom = $false
 }
 $menu = [Windows.Controls.ContextMenu]::new()
 $soundSettings = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PuddingDesktopPet/sound.txt'
@@ -296,6 +307,8 @@ $typing.Add_Click({
         $state.Action = $null
         $labels.Children.Clear()
         $state.TypingAt = -1000
+        $state.AfterTypingPending = $false
+        $state.AfterTypingStart = -1
     }
 })
 [void]$menu.Items.Add($typing)
@@ -375,11 +388,15 @@ $timer.Add_Tick({
     if ($null -eq $state.Action -and $state.Feed) {
         $state.Action = $state.Feed.Read()
         if ($state.Action) {
-            if ($pet.Source -eq $seatedPose.Image) { $sequence.CaptureIdle($seatedPose.Image) }
+            if ($pet.Source -eq $seatedPose.Image -or $state.AfterTypingStart -ge 0) {
+                $sequence.CaptureIdle($pet.Source)
+            }
+            $state.AfterTypingStart = -1
             $state.Start = $now
             $state.Impact = $false
             $state.ColdStart = $now - $state.TypingAt -ge 285
             if ($state.Action.Kind -eq 'Key') {
+                $state.AfterTypingPending = $true
                 if ($state.ColdStart) {
                     $state.TypingCount = 0
                     $state.NextTypingPawIsSecond = $true
@@ -390,6 +407,7 @@ $timer.Add_Tick({
                 if ($state.TypingCount -gt 2) { $state.NextTypingPawIsSecond = -not $state.NextTypingPawIsSecond }
                 $state.Duration = if ($state.ColdStart) { 166 } elseif ($state.Feed.PendingCount -ge 3) { 83 } else { 122 }
             } else {
+                $state.AfterTypingPending = $false
                 $state.ReachFrom = if ($state.ColdStart) { -1 } else { $state.ReadyFrame }
                 $state.TypingAt = -1000
                 $state.HoldUntil = 0
@@ -475,13 +493,26 @@ $timer.Add_Tick({
             Show-Sprite @(1, 0, -1) @(0, .65, 1) $settle
         }
     } else {
-        $desired = $seatedPose.Image
-        $cursor = $null
-        if ($typing.IsChecked) {
-            $pointer = Get-DesktopPointer
-            if ($null -ne $pointer) { $cursor = $pet.RenderTransform.Inverse.Transform($pointer) }
+        if ($state.AfterTypingPending -and ($now - $state.TypingAt) -ge 1050) {
+            $state.AfterTypingPending = $false
+            $state.AfterTypingStart = $now
+            $state.Grooming = $state.NextGroom
+            $state.NextGroom = -not $state.NextGroom
+            $sequence.CaptureIdle($seatedPose.Image)
         }
-        Update-Gaze $seatedPose $cursor
+        $restDuration = if ($state.Grooming) { 1430 } else { 1510 }
+        if ($state.AfterTypingStart -ge 0 -and ($now - $state.AfterTypingStart) -lt $restDuration) {
+            Show-AfterTyping (($now - $state.AfterTypingStart) / $restDuration)
+        } else {
+            $state.AfterTypingStart = -1
+            $desired = $seatedPose.Image
+            $cursor = $null
+            if ($typing.IsChecked) {
+                $pointer = Get-DesktopPointer
+                if ($null -ne $pointer) { $cursor = $pet.RenderTransform.Inverse.Transform($pointer) }
+            }
+            Update-Gaze $seatedPose $cursor
+        }
     }
     $state.MouseShift = $shift
     $mouseNudge.X = $mouseX
