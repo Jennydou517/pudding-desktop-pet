@@ -5,7 +5,8 @@
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework
-Add-Type -Path (Join-Path $PSScriptRoot 'PuddingMotion.cs') -ReferencedAssemblies @(
+Add-Type -Path @((Join-Path $PSScriptRoot 'PuddingMotion.cs'), (Join-Path $PSScriptRoot 'PuddingAudio.cs')) -ReferencedAssemblies @(
+    [System.Media.SoundPlayer].Assembly.Location
     [Windows.Point].Assembly.Location
     [Windows.Media.Imaging.BitmapSource].Assembly.Location
     [Windows.Markup.IComponentConnector].Assembly.Location
@@ -199,6 +200,7 @@ function Show-MouseReach([double]$time) {
 
 function Register-DesktopClick($inputEvent, [long]$now) {
     Show-InputLabel $inputEvent $now ($state.Serial++)
+    $sounds.Play($inputEvent.Kind)
     $state.MouseButton = $inputEvent.Kind
     $state.MouseShiftAtContact = $state.MouseShift
     $state.MousePulseTo = $now + 105
@@ -250,6 +252,16 @@ $state = @{
     MouseShift = 0.0; MouseShiftAtContact = 0.0
 }
 $menu = [Windows.Controls.ContextMenu]::new()
+$soundSettings = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PuddingDesktopPet/sound.txt'
+$soundEnabled = $true
+try {
+    if ([IO.File]::Exists($soundSettings)) {
+        $soundEnabled = [IO.File]::ReadAllText($soundSettings).Trim() -ne 'off'
+    }
+} catch [IO.IOException], [UnauthorizedAccessException] {
+    # Settings are optional on restricted Windows accounts.
+}
+$sounds = [Pudding.DesktopSounds]::new($soundEnabled)
 $typing = [Windows.Controls.MenuItem]::new()
 $typing.Header = '跟随键盘和鼠标'
 $typing.IsCheckable = $typing.IsChecked = $true
@@ -263,6 +275,21 @@ $typing.Add_Click({
     }
 })
 [void]$menu.Items.Add($typing)
+$soundItem = [Windows.Controls.MenuItem]::new()
+$soundItem.Header = '音效'
+$soundItem.IsCheckable = $true
+$soundItem.IsChecked = $soundEnabled
+$soundItem.Add_Click({
+    $sounds.Enabled = $soundItem.IsChecked
+    try {
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $soundSettings))
+        $setting = if ($sounds.Enabled) { 'on' } else { 'off' }
+        [IO.File]::WriteAllText($soundSettings, $setting)
+    } catch [IO.IOException], [UnauthorizedAccessException] {
+        # Keep the selected setting for this session.
+    }
+})
+[void]$menu.Items.Add($soundItem)
 $pin = [Windows.Controls.MenuItem]::new()
 $pin.Header = '置顶'
 $pin.IsCheckable = $pin.IsChecked = $true
@@ -391,6 +418,7 @@ $timer.Add_Tick({
         if ($progress -ge .55 -and -not $state.Impact) {
             $progress = .55
             Show-InputLabel $state.Action $now ($state.Serial++)
+            $sounds.Play($state.Action.Kind)
             $state.Impact = $true
         }
         Show-TypingStroke $progress
@@ -435,5 +463,6 @@ $window.Add_SourceInitialized({
 $window.Add_Closed({
     $timer.Stop()
     if ($state.Feed) { $state.Feed.Dispose() }
+    $sounds.Dispose()
 })
 [void]$window.ShowDialog()
