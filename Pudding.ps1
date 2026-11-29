@@ -6,7 +6,6 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework
 Add-Type -Path @((Join-Path $PSScriptRoot 'PuddingMotion.cs'), (Join-Path $PSScriptRoot 'PuddingAudio.cs')) -ReferencedAssemblies @(
-    [System.Media.SoundPlayer].Assembly.Location
     [Windows.Point].Assembly.Location
     [Windows.Media.Imaging.BitmapSource].Assembly.Location
     [Windows.Markup.IComponentConnector].Assembly.Location
@@ -418,7 +417,6 @@ $timer.Add_Tick({
         if ($progress -ge .55 -and -not $state.Impact) {
             $progress = .55
             Show-InputLabel $state.Action $now ($state.Serial++)
-            $sounds.Play($state.Action.Kind)
             $state.Impact = $true
         }
         Show-TypingStroke $progress
@@ -458,6 +456,7 @@ $timer.Add_Tick({
 $window.Add_SourceInitialized({
     $interop = [Windows.Interop.WindowInteropHelper]::new($window)
     $state.Feed = [Pudding.InputFeed]::new($interop.Handle)
+    $state.Feed.KeySound = [Delegate]::CreateDelegate([Action], $sounds, 'PlayKey')
     $timer.Start()
 })
 $window.Add_Closed({

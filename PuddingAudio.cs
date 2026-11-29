@@ -1,102 +1,309 @@
 using System;
-using System.IO;
-using System.Media;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace Pudding
 {
     public sealed class DesktopSounds : IDisposable
     {
         private const int SampleRate = 22050;
-        private readonly SoundPlayer[] keys = new SoundPlayer[4];
-        private readonly SoundPlayer[] clicks = new SoundPlayer[3];
-        private SoundPlayer active;
+        private const int BufferSamples = 220;
+        private const uint CallbackEvent = 0x00050000;
+        private readonly object gate = new object();
+        private readonly AutoResetEvent wake = new AutoResetEvent(false);
+        private readonly PcmMixer mixer = new PcmMixer();
+        private readonly short[][] keys = new short[4][];
+        private readonly short[][] clicks = new short[3][];
+        private Thread worker;
+        private DateTime retryAfter;
         private int nextKey;
+        private int resetVersion;
         private bool enabled;
+        private bool disposed;
 
         public DesktopSounds(bool enabled)
         {
             this.enabled = enabled;
-            for (int i = 0; i < keys.Length; i++)
-                keys[i] = CreateSound(440 + i * 34, 110 + i * 13, true);
-            clicks[0] = CreateSound(730, 217, false);
-            clicks[1] = CreateSound(860, 253, false);
-            clicks[2] = CreateSound(570, 269, false);
+            for (int i = 0; i < keys.Length; i++) keys[i] = Render(440 + i * 34, 110 + i * 13, true);
+            clicks[0] = Render(730, 217, false);
+            clicks[1] = Render(860, 253, false);
+            clicks[2] = Render(570, 269, false);
         }
 
         public bool Enabled
         {
-            get { return enabled; }
+            get { lock (gate) return enabled; }
             set
             {
-                if (enabled == value) return;
-                enabled = value;
-                if (!enabled && active != null) active.Stop();
+                lock (gate)
+                {
+                    if (disposed || enabled == value) return;
+                    enabled = value;
+                    if (!enabled)
+                    {
+                        mixer.Clear();
+                        resetVersion++;
+                    }
+                    wake.Set();
+                }
             }
+        }
+
+        public void PlayKey()
+        {
+            Play(InputKind.Key);
         }
 
         public void Play(InputKind kind)
         {
-            if (!enabled) return;
-            SoundPlayer sound;
-            switch (kind)
+            lock (gate)
             {
-                case InputKind.LeftClick: sound = clicks[0]; break;
-                case InputKind.RightClick: sound = clicks[1]; break;
-                case InputKind.MiddleClick: sound = clicks[2]; break;
-                default:
-                    sound = keys[nextKey];
-                    nextKey = (nextKey + 1) % keys.Length;
-                    break;
-            }
-            try
-            {
-                sound.Play();
-                active = sound;
-            }
-            catch (InvalidOperationException)
-            {
-                // Keep the pet responsive when Windows audio playback is unavailable.
+                if (!enabled || disposed || DateTime.UtcNow < retryAfter) return;
+                short[] sound;
+                switch (kind)
+                {
+                    case InputKind.LeftClick: sound = clicks[0]; break;
+                    case InputKind.RightClick: sound = clicks[1]; break;
+                    case InputKind.MiddleClick: sound = clicks[2]; break;
+                    default:
+                        sound = keys[nextKey];
+                        nextKey = (nextKey + 1) % keys.Length;
+                        break;
+                }
+                mixer.Add(sound);
+                if (worker == null)
+                {
+                    worker = new Thread(PlayOnWorker) { IsBackground = true, Name = "Pudding audio" };
+                    worker.Start();
+                }
+                wake.Set();
             }
         }
 
         public void Dispose()
         {
-            if (active != null) active.Stop();
-            foreach (SoundPlayer key in keys) Release(key);
-            foreach (SoundPlayer click in clicks) Release(click);
-        }
-
-        private static void Release(SoundPlayer sound)
-        {
-            sound.Stream.Dispose();
-            sound.Dispose();
-        }
-
-        private static SoundPlayer CreateSound(double pitch, int seed, bool keyboard)
-        {
-            short[] samples = Render(pitch, seed, keyboard);
-            var wave = new MemoryStream(44 + samples.Length * 2);
-            using (var writer = new BinaryWriter(wave, System.Text.Encoding.ASCII, true))
+            Thread running;
+            lock (gate)
             {
-                writer.Write(new[] { 'R', 'I', 'F', 'F' });
-                writer.Write(36 + samples.Length * 2);
-                writer.Write(new[] { 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ' });
-                writer.Write(16);
-                writer.Write((short)1);
-                writer.Write((short)1);
-                writer.Write(SampleRate);
-                writer.Write(SampleRate * 2);
-                writer.Write((short)2);
-                writer.Write((short)16);
-                writer.Write(new[] { 'd', 'a', 't', 'a' });
-                writer.Write(samples.Length * 2);
-                foreach (short sample in samples) writer.Write(sample);
+                if (disposed) return;
+                disposed = true;
+                running = worker;
+                wake.Set();
             }
-            wave.Position = 0;
-            var player = new SoundPlayer(wave);
-            player.Load();
-            return player;
+            if (running != null) running.Join();
+            wake.Dispose();
         }
+
+        private void PlayOnWorker()
+        {
+            IntPtr output = IntPtr.Zero;
+            try
+            {
+                var format = new WaveFormat
+                {
+                    Tag = 1, Channels = 1, Rate = SampleRate, BytesPerSecond = SampleRate * 2,
+                    BlockAlignment = 2, BitsPerSample = 16
+                };
+                output = OpenOutput(format);
+                using (var first = new PlaybackBuffer(output))
+                using (var second = new PlaybackBuffer(output))
+                {
+                    try { StreamAudio(output, new[] { first, second }); }
+                    finally { waveOutReset(output); }
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // The endpoint may be missing or disconnected. Try again on a later keystroke.
+            }
+            finally
+            {
+                if (output != IntPtr.Zero) waveOutClose(output);
+                lock (gate)
+                {
+                    mixer.Clear();
+                    retryAfter = DateTime.UtcNow.AddSeconds(2);
+                    worker = null;
+                }
+            }
+        }
+
+        private IntPtr OpenOutput(WaveFormat format)
+        {
+            IntPtr output;
+            if (waveOutOpen(out output, uint.MaxValue, ref format, wake.SafeWaitHandle.DangerousGetHandle(),
+                IntPtr.Zero, CallbackEvent) != 0)
+                throw new InvalidOperationException("Windows sound output is unavailable.");
+            return output;
+        }
+
+        private void StreamAudio(IntPtr output, PlaybackBuffer[] buffers)
+        {
+            int version = 0;
+            while (true)
+            {
+                int currentVersion;
+                lock (gate)
+                {
+                    if (disposed) return;
+                    currentVersion = resetVersion;
+                }
+                if (version != currentVersion)
+                {
+                    waveOutReset(output);
+                    version = currentVersion;
+                }
+                foreach (PlaybackBuffer buffer in buffers)
+                {
+                    if (!buffer.IsAvailable) continue;
+                    lock (gate)
+                    {
+                        if (!enabled || resetVersion != version || !mixer.HasSound) break;
+                        mixer.Fill(buffer.Samples);
+                    }
+                    buffer.Submit();
+                }
+                wake.WaitOne();
+            }
+        }
+
+        private sealed class PcmMixer
+        {
+            private const int MinimumAttackSpacing = SampleRate / 85;
+            private readonly List<Voice> voices = new List<Voice>();
+            private long cursor;
+            private long nextAttack;
+
+            public bool HasSound { get { return voices.Count > 0; } }
+
+            public void Add(short[] samples)
+            {
+                long start = Math.Max(cursor, nextAttack);
+                voices.Add(new Voice(start, samples));
+                nextAttack = start + MinimumAttackSpacing;
+            }
+
+            public void Clear()
+            {
+                voices.Clear();
+                nextAttack = cursor;
+            }
+
+            public void Fill(short[] output)
+            {
+                for (int i = 0; i < output.Length; i++)
+                {
+                    int combined = 0;
+                    long position = cursor + i;
+                    foreach (Voice voice in voices)
+                    {
+                        long offset = position - voice.Start;
+                        if (offset >= 0 && offset < voice.Samples.Length)
+                            combined += voice.Samples[(int)offset];
+                    }
+                    output[i] = (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, combined));
+                }
+                cursor += output.Length;
+                for (int i = voices.Count - 1; i >= 0; i--)
+                    if (voices[i].Start + voices[i].Samples.Length <= cursor) voices.RemoveAt(i);
+            }
+
+            private sealed class Voice
+            {
+                public readonly long Start;
+                public readonly short[] Samples;
+
+                public Voice(long start, short[] samples)
+                {
+                    Start = start;
+                    Samples = samples;
+                }
+            }
+        }
+
+        private sealed class PlaybackBuffer : IDisposable
+        {
+            private const int HeaderDone = 1;
+            private static readonly uint HeaderSize = (uint)Marshal.SizeOf(typeof(WaveHeader));
+            private static readonly int FlagsOffset = (int)Marshal.OffsetOf(typeof(WaveHeader), "Flags");
+            private readonly IntPtr output;
+            private readonly IntPtr header;
+            private GCHandle pin;
+            private bool queued;
+            public readonly short[] Samples = new short[BufferSamples];
+
+            public PlaybackBuffer(IntPtr output)
+            {
+                this.output = output;
+                pin = GCHandle.Alloc(Samples, GCHandleType.Pinned);
+                header = Marshal.AllocHGlobal((int)HeaderSize);
+                Marshal.StructureToPtr(new WaveHeader
+                {
+                    Data = pin.AddrOfPinnedObject(), Bytes = BufferSamples * 2
+                }, header, false);
+                if (waveOutPrepareHeader(output, header, HeaderSize) != 0)
+                {
+                    Marshal.FreeHGlobal(header);
+                    pin.Free();
+                    throw new InvalidOperationException("Windows could not prepare a sound buffer.");
+                }
+            }
+
+            public bool IsAvailable { get { return !queued || (Marshal.ReadInt32(header, FlagsOffset) & HeaderDone) != 0; } }
+
+            public void Submit()
+            {
+                if (waveOutWrite(output, header, HeaderSize) != 0)
+                    throw new InvalidOperationException("Windows could not play a sound buffer.");
+                queued = true;
+            }
+
+            public void Dispose()
+            {
+                waveOutUnprepareHeader(output, header, HeaderSize);
+                Marshal.FreeHGlobal(header);
+                pin.Free();
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 2)]
+        private struct WaveFormat
+        {
+            public ushort Tag, Channels;
+            public uint Rate, BytesPerSecond;
+            public ushort BlockAlignment, BitsPerSample, ExtraBytes;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WaveHeader
+        {
+            public IntPtr Data;
+            public uint Bytes, Recorded;
+            public UIntPtr User;
+            public uint Flags, Loops;
+            public IntPtr Next;
+            public UIntPtr Reserved;
+        }
+
+        [DllImport("winmm.dll")]
+        private static extern uint waveOutOpen(out IntPtr output, uint device, ref WaveFormat format,
+            IntPtr callback, IntPtr instance, uint flags);
+
+        [DllImport("winmm.dll")]
+        private static extern uint waveOutPrepareHeader(IntPtr output, IntPtr header, uint size);
+
+        [DllImport("winmm.dll")]
+        private static extern uint waveOutUnprepareHeader(IntPtr output, IntPtr header, uint size);
+
+        [DllImport("winmm.dll")]
+        private static extern uint waveOutWrite(IntPtr output, IntPtr header, uint size);
+
+        [DllImport("winmm.dll")]
+        private static extern uint waveOutReset(IntPtr output);
+
+        [DllImport("winmm.dll")]
+        private static extern uint waveOutClose(IntPtr output);
 
         private static short[] Render(double pitch, int seed, bool keyboard)
         {

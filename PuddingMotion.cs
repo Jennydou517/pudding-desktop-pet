@@ -68,6 +68,7 @@ namespace Pudding
 
         public int PendingCount { get { return pending.Count; } }
         public PetInput Peek() { return pending.Count == 0 ? null : pending.Peek(); }
+        public Action KeySound { get; set; }
 
         public static Point? CursorPosition()
         {
@@ -116,7 +117,10 @@ namespace Pudding
                     capsHeld = down;
                 }
                 if (down && enabled)
+                {
+                    if (KeySound != null) KeySound();
                     Enqueue(new PetInput(InputKind.Key, KeyLabel(key, scan, flags, leftShift || rightShift, capsLock)));
+                }
             }
             else if (kind == 0 && enabled)
             {
