@@ -17,4 +17,6 @@
 
 一轮打字结束约一秒后，布丁会打一个露尖牙的哈欠，或抬起前爪舔一下。有新按键或鼠标点击时，它会立即接着工作。
 
+空闲约 12 秒后，布丁会半眯着眼斜瞥，嫌弃地甩两下尾巴。
+
 键盘音效来自 majod 的 CC0 实录，剪成四个单次敲击片段，转换为单声道并调整了音量。[Mechanical Keyboard Cherry MX Brown](https://freesound.org/people/majod/sounds/400167/)

@@ -360,7 +360,7 @@ namespace Pudding
         private const int Columns = 5;
         private const int AtlasFrameCount = 10;
         private const int RestFrameStart = 13;
-        private const int RestFrameCount = 8;
+        private const int RestFrameCount = 12;
         private const int FrameCount = RestFrameStart + RestFrameCount;
         private static readonly Int32Rect Bounds = new Int32Rect(0, 0, Width, Height);
         private readonly byte[][] frames = new byte[FrameCount + 1][];
@@ -382,7 +382,9 @@ namespace Pudding
             Points(137,73,125,101,151,169), Points(137,73,126,101,151,169),
             Points(137,65,122,169,151,169), Points(137,67,122,169,151,169),
             Points(137,75,121,116,151,169), Points(137,74,121,126,151,169),
-            Points(137,62,121,169,151,169)
+            Points(137,74,121,169,151,169,198,142), Points(137,74,121,169,151,169,193,94),
+            Points(137,74,121,169,151,169,210,154), Points(137,74,121,169,151,169,196,123),
+            Points(137,62,121,169,151,169,199,142)
         };
         private int previousFrom = -2;
         private int previousTo = -2;
@@ -402,7 +404,7 @@ namespace Pudding
                 var tile = new Int32Rect(i % Columns * Width, i / Columns * Height, Width, Height);
                 source.CopyPixels(tile, frames[i], Stride, 0);
             }
-            if (restAtlas.PixelWidth != 4 * Width || restAtlas.PixelHeight != 2 * Height)
+            if (restAtlas.PixelWidth != 4 * Width || restAtlas.PixelHeight != 3 * Height)
                 throw new ArgumentException("The resting animation sheet has unexpected dimensions.");
             var restSource = new FormatConvertedBitmap(restAtlas, PixelFormats.Pbgra32, null, 0);
             for (int i = 0; i < RestFrameCount; i++)
@@ -647,13 +649,14 @@ namespace Pudding
                 for (int x = 0; x < Width; x++)
                 {
                     double dx = 0, dy = 0, total = .7;
-                    for (int joint = 0; joint < from.Length; joint++)
+                    for (int joint = 0; joint < Math.Min(from.Length, to.Length); joint++)
                     {
                         double ox = x - (from[joint].X + to[joint].X) * .5;
                         double oy = y - (from[joint].Y + to[joint].Y) * .5;
                         double spread = joint == 0 ? 950 : 450;
                         double falloff = 1 + (ox * ox + oy * oy) / spread;
                         double weight = 8 / (falloff * falloff * falloff);
+                        if (joint == 3) weight *= Ramp(169, 194, x);
                         dx += (to[joint].X - from[joint].X) * weight;
                         dy += (to[joint].Y - from[joint].Y) * weight;
                         total += weight;
@@ -670,6 +673,11 @@ namespace Pudding
         private static Point[] Points(int x, int y, int px, int py, int sx, int sy)
         {
             return new[] { new Point(x, y), new Point(px, py), new Point(sx, sy) };
+        }
+
+        private static Point[] Points(int x, int y, int px, int py, int sx, int sy, int tailX, int tailY)
+        {
+            return new[] { new Point(x, y), new Point(px, py), new Point(sx, sy), new Point(tailX, tailY) };
         }
 
         private static bool IsOpeningPose(int frame)

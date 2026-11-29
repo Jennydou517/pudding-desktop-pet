@@ -230,6 +230,10 @@ function Show-AfterTyping([double]$time) {
     }
 }
 
+function Show-IdleFlick([double]$time) {
+    Show-Sprite @(-1, 21, 22, 23, 24, 23, 21, -1) @(0, .16, .33, .45, .58, .69, .85, 1) $time
+}
+
 function Register-DesktopClick($inputEvent, [long]$now) {
     Show-InputLabel $inputEvent $now ($state.Serial++)
     $sounds.Play($inputEvent.Kind)
@@ -285,6 +289,7 @@ $state = @{
     MouseOrigin = $null; TrackMouseX = 0.0; TrackMouseY = 0.0
     ContactMouseX = 0.0; ContactMouseY = 0.0; MouseReturning = $false
     AfterTypingPending = $false; AfterTypingStart = -1; Grooming = $false; NextGroom = $false
+    IdleFlickStart = -1; IdleFlickAt = 12000
 }
 $menu = [Windows.Controls.ContextMenu]::new()
 $soundSettings = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PuddingDesktopPet/sound.txt'
@@ -303,12 +308,14 @@ $typing.IsCheckable = $typing.IsChecked = $true
 $typing.Add_Click({
     if ($null -eq $state.Feed) { return }
     $state.Feed.Enabled = $typing.IsChecked
+    $state.IdleFlickAt = $clock.ElapsedMilliseconds + 12000
     if (-not $typing.IsChecked) {
         $state.Action = $null
         $labels.Children.Clear()
         $state.TypingAt = -1000
         $state.AfterTypingPending = $false
         $state.AfterTypingStart = -1
+        $state.IdleFlickStart = -1
     }
 })
 [void]$menu.Items.Add($typing)
@@ -388,10 +395,12 @@ $timer.Add_Tick({
     if ($null -eq $state.Action -and $state.Feed) {
         $state.Action = $state.Feed.Read()
         if ($state.Action) {
-            if ($pet.Source -eq $seatedPose.Image -or $state.AfterTypingStart -ge 0) {
+            if ($pet.Source -eq $seatedPose.Image -or $state.AfterTypingStart -ge 0 -or $state.IdleFlickStart -ge 0) {
                 $sequence.CaptureIdle($pet.Source)
             }
             $state.AfterTypingStart = -1
+            $state.IdleFlickStart = -1
+            $state.IdleFlickAt = $now + 12000
             $state.Start = $now
             $state.Impact = $false
             $state.ColdStart = $now - $state.TypingAt -ge 285
@@ -498,6 +507,7 @@ $timer.Add_Tick({
             $state.AfterTypingStart = $now
             $state.Grooming = $state.NextGroom
             $state.NextGroom = -not $state.NextGroom
+            $state.IdleFlickAt = $now + 13500
             $sequence.CaptureIdle($seatedPose.Image)
         }
         $restDuration = if ($state.Grooming) { 1430 } else { 1510 }
@@ -505,13 +515,23 @@ $timer.Add_Tick({
             Show-AfterTyping (($now - $state.AfterTypingStart) / $restDuration)
         } else {
             $state.AfterTypingStart = -1
-            $desired = $seatedPose.Image
-            $cursor = $null
-            if ($typing.IsChecked) {
-                $pointer = Get-DesktopPointer
-                if ($null -ne $pointer) { $cursor = $pet.RenderTransform.Inverse.Transform($pointer) }
+            if ($typing.IsChecked -and $now -ge $state.IdleFlickAt) {
+                $state.IdleFlickStart = $now
+                $state.IdleFlickAt = $now + 22000
+                $sequence.CaptureIdle($seatedPose.Image)
             }
-            Update-Gaze $seatedPose $cursor
+            if ($state.IdleFlickStart -ge 0 -and ($now - $state.IdleFlickStart) -lt 1680) {
+                Show-IdleFlick (($now - $state.IdleFlickStart) / 1680)
+            } else {
+                $state.IdleFlickStart = -1
+                $desired = $seatedPose.Image
+                $cursor = $null
+                if ($typing.IsChecked) {
+                    $pointer = Get-DesktopPointer
+                    if ($null -ne $pointer) { $cursor = $pet.RenderTransform.Inverse.Transform($pointer) }
+                }
+                Update-Gaze $seatedPose $cursor
+            }
         }
     }
     $state.MouseShift = $shift
