@@ -22,7 +22,7 @@ Add-Type -Path @((Join-Path $PSScriptRoot 'PuddingMotion.cs'), (Join-Path $PSScr
         <ScaleTransform x:Key="PetScale" ScaleX=".88" ScaleY=".88" CenterX="137" CenterY="174"/>
     </Window.Resources>
     <Canvas x:Name="Stage">
-        <Ellipse Canvas.Left="28" Canvas.Top="185" Width="227" Height="22" IsHitTestVisible="False">
+        <Ellipse Canvas.Left="28" Canvas.Top="199" Width="227" Height="17" IsHitTestVisible="False">
             <Ellipse.Fill>
                 <RadialGradientBrush>
                     <GradientStop Offset="0" Color="#60391711"/>
@@ -45,7 +45,7 @@ Add-Type -Path @((Join-Path $PSScriptRoot 'PuddingMotion.cs'), (Join-Path $PSScr
                     C 242,132 257,118 268,127 C 284,142 246,164 218,158
                     C 208,178 179,181 139,176 L 109,176 L 90,156 L 52,171
                     C 38,172 36,164 46,151 L 78,115 C 56,112 45,104 50,89 Z"/>
-        <Border Canvas.Left="57" Canvas.Top="170" Width="155" Height="31" CornerRadius="7"
+        <Border x:Name="KeyboardBody" Canvas.Left="57" Canvas.Top="183" Width="155" Height="31" CornerRadius="7"
                 Background="#ABD0A0" BorderBrush="#624333" BorderThickness="2,1,2,3"
                 RenderTransformOrigin=".5,.5">
             <Border.RenderTransform>
@@ -53,12 +53,12 @@ Add-Type -Path @((Join-Path $PSScriptRoot 'PuddingMotion.cs'), (Join-Path $PSScr
             </Border.RenderTransform>
             <Canvas x:Name="Keys" Background="#FFF1D7"/>
         </Border>
-        <Border Canvas.Left="28" Canvas.Top="169" Width="26" Height="30" CornerRadius="10"
+        <Border Canvas.Left="28" Canvas.Top="165" Width="26" Height="30" CornerRadius="10"
                 Background="#FFF2DC" BorderBrush="#624333" BorderThickness="1,1,1,2"
                 RenderTransformOrigin=".5,.5">
             <Border.RenderTransform>
                 <TransformGroup>
-                    <RotateTransform x:Name="MouseTilt" Angle="21"/>
+                    <RotateTransform x:Name="MouseTilt" Angle="60"/>
                     <TranslateTransform x:Name="MouseNudge"/>
                 </TransformGroup>
             </Border.RenderTransform>
@@ -69,6 +69,7 @@ Add-Type -Path @((Join-Path $PSScriptRoot 'PuddingMotion.cs'), (Join-Path $PSScr
                         HorizontalAlignment="Right" VerticalAlignment="Top"/>
                 <Border x:Name="MouseWheel" Width="3" Height="7" Margin="0,4,0,0" VerticalAlignment="Top"
                         HorizontalAlignment="Center" CornerRadius="2" Background="#B98261"/>
+                <Border Height="1" Margin="3,12,3,0" VerticalAlignment="Top" Background="#D7AE8B"/>
             </Grid>
         </Border>
         <Image x:Name="Pet" Width="290" Height="217" IsHitTestVisible="False"
@@ -89,6 +90,7 @@ $mouseWheel = $window.FindName('MouseWheel')
 $mouseLeft = $window.FindName('MouseLeft')
 $mouseRight = $window.FindName('MouseRight')
 $mouseTilt = $window.FindName('MouseTilt')
+$mouseRestingAngle = $mouseTilt.Angle
 $mouseNudge = $window.FindName('MouseNudge')
 
 function Open-PetTexture($name) {
@@ -481,7 +483,7 @@ $timer.Add_Tick({
     $state.MouseShift = $shift
     $mouseNudge.X = $mouseX
     $mouseNudge.Y = $mouseY
-    $mouseTilt.Angle = 21 + 6 * $shift
+    $mouseTilt.Angle = $mouseRestingAngle + 6 * $shift
     if ($pet.Source -ne $desired) { $pet.Source = $desired }
     $reachHit.Visibility = if ($reaching) { 'Visible' } else { 'Collapsed' }
     $seatedHit.Visibility = if ($reaching) { 'Collapsed' } else { 'Visible' }

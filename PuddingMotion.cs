@@ -370,11 +370,11 @@ namespace Pudding
         private static readonly Point[][] Anchors =
         {
             Points(137,66,115,122,159,123), Points(137,66,116,112,158,113),
-            Points(137,66,116,160,158,113), Points(137,66,115,113,159,112),
-            Points(137,66,115,113,157,160), Points(137,66,116,113,159,113),
+            Points(137,66,119,180,158,113), Points(137,66,115,113,159,112),
+            Points(137,66,115,113,157,180), Points(137,66,116,113,159,113),
             Points(124,76,111,133,145,170), Points(101,80,74,145,134,170),
             Points(90,85,48,153,124,170), Points(77,90,26,170,109,170),
-            Points(137,66,116,112,151,169), Points(137,66,116,160,151,169),
+            Points(137,66,116,112,151,169), Points(137,66,119,180,151,169),
             Points(137,66,115,113,151,169),
             Points(137,62,121,169,151,169)
         };
@@ -396,8 +396,8 @@ namespace Pudding
                 var tile = new Int32Rect(i % Columns * Width, i / Columns * Height, Width, Height);
                 source.CopyPixels(tile, frames[i], Stride, 0);
             }
-            LowerKeyPaw(frames[2], 117);
-            LowerKeyPaw(frames[4], 157);
+            LowerKeyPaw(frames[2], 117, new[] { 97, 101, 106, 110, 115 }, new[] { 134, 136, 135, 131, 124 });
+            LowerKeyPaw(frames[4], 157, new[] { 146, 143, 142, 146, 150 }, new[] { 181, 179, 175, 170, 164 });
             frames[FrameCount] = new byte[output.Length];
             CaptureIdle(idle);
             for (int i = 0; i < 3; i++) frames[10 + i] = RestOtherPaw(frames[i + 1]);
@@ -541,10 +541,10 @@ namespace Pudding
         {
             byte[] rest = frames[FrameCount];
             byte[] result = (byte[])rest.Clone();
-            for (int y = 0; y < 176; y++)
+            for (int y = 0; y < 191; y++)
             {
                 double face = 1 - Ramp(88, 105, y);
-                double torso = Ramp(87, 103, y) * (1 - Ramp(170, 176, y));
+                double torso = Ramp(87, 103, y);
                 for (int x = 0; x < Width; x++)
                 {
                     int index = (y * Width + x) * 4;
@@ -655,7 +655,7 @@ namespace Pudding
             return new[] { new Point(x, y), new Point(px, py), new Point(sx, sy) };
         }
 
-        private static void LowerKeyPaw(byte[] frame, int center)
+        private static void LowerKeyPaw(byte[] frame, int center, int[] leftEdge, int[] rightEdge)
         {
             // Project the illustrated wrist toward the near edge of the keyboard at contact.
             byte[] original = (byte[])frame.Clone();
@@ -665,7 +665,7 @@ namespace Pudding
                 {
                     double side = 1 - Ramp(13, 27, Math.Abs(x - center));
                     double cover = 1 - Ramp(168, 174, y);
-                    double sampleY = y - 23 * Ramp(109, 163, y) * side;
+                    double sampleY = y - 36 * Ramp(109, 176, y) * side;
                     int row = (int)sampleY;
                     double fraction = sampleY - row;
                     int a = (y * Width + x) * 4;
@@ -675,6 +675,27 @@ namespace Pudding
                         double value = original[b + channel] + fraction * (original[b + Stride + channel] - original[b + channel]);
                         frame[a + channel] = (byte)Math.Round(original[a + channel] + cover * (value - original[a + channel]));
                     }
+                }
+            }
+            // Carry the stamped paw pad to the keyboard, over the fixed seated silhouette.
+            const int reach = 39;
+            for (int sourceY = 125; sourceY <= 149; sourceY++)
+            {
+                double segment = (sourceY - 125) / 6.0;
+                int left = (int)segment;
+                int right = Math.Min(left + 1, leftEdge.Length - 1);
+                double fraction = segment - left;
+                double minX = leftEdge[left] + fraction * (leftEdge[right] - leftEdge[left]);
+                double maxX = rightEdge[left] + fraction * (rightEdge[right] - rightEdge[left]);
+                double join = Ramp(125, 133, sourceY) * (1 - Ramp(147.5, 149.5, sourceY));
+                for (int x = (int)minX - 1; x <= maxX + 1; x++)
+                {
+                    double weight = join * Ramp(minX - 1, minX + 1, x) * (1 - Ramp(maxX - 1, maxX + 1, x));
+                    int sample = (sourceY * Width + x) * 4;
+                    int target = ((sourceY + reach) * Width + x) * 4;
+                    for (int channel = 0; channel < 4; channel++)
+                        frame[target + channel] = (byte)Math.Round(frame[target + channel] +
+                            weight * (original[sample + channel] - frame[target + channel]));
                 }
             }
         }
