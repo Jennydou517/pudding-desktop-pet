@@ -67,6 +67,7 @@ namespace Pudding
         }
 
         public int PendingCount { get { return pending.Count; } }
+        public PetInput Peek() { return pending.Count == 0 ? null : pending.Peek(); }
 
         public static Point? CursorPosition()
         {
@@ -236,43 +237,23 @@ namespace Pudding
         private const int Width = 290 * Quality;
         private const int Height = 217 * Quality;
         private const int Stride = Width * 4;
-        private readonly Int32Rect pawPatch;
         private readonly Pupil[] pupils;
         private readonly byte[] original = new byte[Stride * Height];
-        private readonly byte[] pose;
-        private double lastX = double.NaN;
-        private double lastY = double.NaN;
         private double lastLookX = double.NaN;
         private double lastLookY = double.NaN;
 
         public WriteableBitmap Image { get; private set; }
         public Point EyeCenter { get; private set; }
 
-        public PetPose(BitmapSource texture, bool seated)
+        public PetPose(BitmapSource texture)
         {
-            Rect placement;
-            if (seated)
+            var placement = new Rect(87, 5, 129, 171);
+            pupils = new[]
             {
-                placement = new Rect(87, 5, 129, 171);
-                pupils = new[]
-                {
-                    new Pupil(121.6, 60.7, 119.5, 60.3, 5.5, 8.8, 131, 210, 252),
-                    new Pupil(154.2, 60.7, 156.7, 60.3, 5.4, 8.8, 131, 210, 252)
-                };
-                EyeCenter = new Point(138, 60);
-            }
-            else
-            {
-                placement = new Rect(35, 21, 238, 157);
-                pawPatch = new Int32Rect(0, 105 * Quality, 120 * Quality, 106 * Quality);
-                pupils = new[]
-                {
-                    new Pupil(72.7, 79.4, 73.0, 79.3, 6.6, 8.9, 127, 213, 254),
-                    new Pupil(105.0, 79.3, 108.4, 79.0, 7.1, 8.9, 127, 213, 254)
-                };
-                EyeCenter = new Point(91, 79);
-            }
-            pose = new byte[pawPatch.Width * pawPatch.Height * 4];
+                new Pupil(120.8, 61.0, 118.8, 60.9, 5.2, 8.7, 131, 210, 252),
+                new Pupil(153.2, 61.2, 155.0, 61.0, 5.3, 8.6, 131, 210, 252)
+            };
+            EyeCenter = new Point(137, 61);
             var drawing = new DrawingVisual();
             using (DrawingContext context = drawing.RenderOpen())
                 context.DrawImage(texture, new Rect(placement.X * Quality, placement.Y * Quality,
@@ -290,59 +271,6 @@ namespace Pudding
             lastLookX = x;
             lastLookY = y;
             foreach (Pupil pupil in pupils) pupil.Render(Image, original, x, y);
-        }
-
-        public void Reach(double x, double y)
-        {
-            if (Math.Abs(lastX - x) < 0.15 && Math.Abs(lastY - y) < 0.15) return;
-            lastX = x;
-            lastY = y;
-            double dx = x * Quality;
-            double dy = y * Quality;
-            int output = 0;
-            for (int row = pawPatch.Y; row < pawPatch.Y + pawPatch.Height; row++)
-            {
-                for (int column = pawPatch.X; column < pawPatch.X + pawPatch.Width; column++)
-                {
-                    double sx = column;
-                    double sy = row;
-                    // Work backwards from the destination pixel to preserve the original paw outline.
-                    for (int iteration = 0; iteration < 7; iteration++)
-                    {
-                        double blend = (1 - Smooth(57 * Quality, 108 * Quality, sx))
-                            * Smooth(105 * Quality, 163 * Quality, sy);
-                        double nextX = column - dx * blend;
-                        double nextY = row - dy * blend;
-                        if (Math.Abs(nextX - sx) + Math.Abs(nextY - sy) < 0.06) break;
-                        sx = nextX;
-                        sy = nextY;
-                    }
-                    Sample(sx, sy, output);
-                    output += 4;
-                }
-            }
-            Image.WritePixels(pawPatch, pose, pawPatch.Width * 4, 0);
-        }
-
-        private void Sample(double x, double y, int destination)
-        {
-            if (x < 0 || x >= Width - 1 || y < 0 || y >= Height - 1)
-            {
-                Array.Clear(pose, destination, 4);
-                return;
-            }
-            int ix = (int)x;
-            int iy = (int)y;
-            int index = iy * Stride + ix * 4;
-            double fx = x - ix;
-            double fy = y - iy;
-            for (int channel = 0; channel < 4; channel++)
-            {
-                int start = index + channel;
-                double top = original[start] + fx * (original[start + 4] - original[start]);
-                double bottom = original[start + Stride] + fx * (original[start + Stride + 4] - original[start + Stride]);
-                pose[destination + channel] = (byte)(top + fy * (bottom - top) + .5);
-            }
         }
 
         private static double Smooth(double from, double to, double value)
@@ -416,120 +344,164 @@ namespace Pudding
         }
     }
 
-    public sealed class TypingArms
+    public sealed class SpriteSequence
     {
-        private static readonly Geometry Belly = Geometry.Parse(
-            "M 106,141 L 171,141 L 171,171 Q 164,174 155,174.2 L 121,174.2 Q 112,174 106,171 Z");
-        private static readonly Brush Chest = Gradient("#F8EEE3", "#F4E4D3");
-        private static readonly Brush Foreleg = Gradient("#F9EADC", "#FFF2E1");
-        private static readonly Brush ChestSides = Feather(new Point(106, 0), new Point(171, 0), .13, .88);
-        private static readonly Brush ChestTop = Feather(new Point(0, 141), new Point(0, 155), 1, 1);
-        private static readonly Pen Outline = Stroke("#A06B49", 1.35);
-        private static readonly Pen Toes = Stroke("#D59B70", 1.2);
-        private readonly DrawingGroup drawing = new DrawingGroup();
-        private double previousLeft = double.NaN;
-        private double previousRight = double.NaN;
-        private double previousReady = double.NaN;
-
-        public TypingArms()
+        private const int Width = 290;
+        private const int Height = 217;
+        private const int Stride = Width * 4;
+        private const int Columns = 5;
+        private const int FrameCount = 10;
+        private static readonly Int32Rect Bounds = new Int32Rect(0, 0, Width, Height);
+        private readonly byte[][] frames = new byte[FrameCount + 1][];
+        private readonly byte[] output = new byte[Stride * Height];
+        private readonly Dictionary<int, float[]> motion = new Dictionary<int, float[]>();
+        // Face, moving forepaw, supporting forepaw. Points share the stage coordinate system.
+        private static readonly Point[][] Anchors =
         {
-            Image = new DrawingImage(drawing);
-            Draw(0, 0, 0);
+            Points(137,66,115,122,159,123), Points(137,66,116,112,158,113),
+            Points(137,66,116,160,158,113), Points(137,66,115,113,159,112),
+            Points(137,66,115,113,157,160), Points(137,66,116,113,159,113),
+            Points(124,76,111,133,145,170), Points(101,80,74,145,134,170),
+            Points(90,85,48,153,124,170), Points(77,90,26,170,109,170),
+            Points(137,62,121,169,151,169)
+        };
+        private int previousFrom = -2;
+        private int previousTo = -2;
+        private int previousMix = -1;
+
+        public SpriteSequence(BitmapSource atlas, BitmapSource idle)
+        {
+            if (atlas.PixelWidth != Columns * Width || atlas.PixelHeight != 2 * Height)
+                throw new ArgumentException("The motion sheet has unexpected dimensions.");
+            var source = new FormatConvertedBitmap(atlas, PixelFormats.Pbgra32, null, 0);
+            for (int i = 0; i < FrameCount; i++)
+            {
+                frames[i] = new byte[output.Length];
+                var tile = new Int32Rect(i % Columns * Width, i / Columns * Height, Width, Height);
+                source.CopyPixels(tile, frames[i], Stride, 0);
+            }
+            LowerKeyPaw(frames[2], 117);
+            LowerKeyPaw(frames[4], 157);
+            frames[FrameCount] = new byte[output.Length];
+            CaptureIdle(idle);
+            Image = new WriteableBitmap(Width, Height, 96, 96, PixelFormats.Pbgra32, null);
         }
 
-        public DrawingImage Image { get; private set; }
+        public WriteableBitmap Image { get; private set; }
 
-        public void Draw(double ready, double leftStroke, double rightStroke)
+        public void CaptureIdle(BitmapSource idle)
         {
-            if (Math.Abs(previousReady - ready) < .01 &&
-                Math.Abs(previousLeft - leftStroke) < .01 && Math.Abs(previousRight - rightStroke) < .01) return;
-            previousReady = ready;
-            previousLeft = leftStroke;
-            previousRight = rightStroke;
-            using (DrawingContext context = drawing.Open())
-            {
-                context.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, 290, 217));
-                context.PushOpacityMask(ChestSides);
-                context.PushOpacityMask(ChestTop);
-                context.DrawGeometry(Chest, null, Belly);
-                context.Pop();
-                context.Pop();
-                double hover = 166 - 12 * ready;
-                DrawArm(context, 123, -1, hover, leftStroke);
-                DrawArm(context, 152, 1, hover, rightStroke);
-            }
+            var scaled = new TransformedBitmap(idle, new ScaleTransform(.5, .5));
+            scaled.CopyPixels(frames[FrameCount], Stride, 0);
+            previousMix = -1;
         }
 
-        private static void DrawArm(DrawingContext context, double shoulder, int direction, double hover, double stroke)
+        public void Show(int from, int to, double progress)
         {
-            double wrist = shoulder + direction * (-1.5 + 5.5 * stroke);
-            double palm = hover + (179 - hover) * stroke;
-            const double top = 144;
-            double leftSide = palm - 5 - top;
-            double rightSide = palm - 8 - top;
-            var shape = new StreamGeometry();
-            using (StreamGeometryContext p = shape.Open())
+            int first = from < 0 ? FrameCount : from;
+            int second = to < 0 ? FrameCount : to;
+            int mix = (int)Math.Round(256 * Math.Max(0, Math.Min(1, progress)));
+            if (first == previousFrom && second == previousTo && mix == previousMix) return;
+            previousFrom = first;
+            previousTo = second;
+            previousMix = mix;
+            if (first == second || mix == 0 || mix == 256)
             {
-                p.BeginFigure(new Point(shoulder - 8, top), true, true);
-                p.BezierTo(new Point(shoulder - 10 + 3 * stroke, top + .4 * leftSide),
-                    new Point(wrist - 7, top + .75 * leftSide), new Point(wrist - 8, palm - 5), true, false);
-                p.BezierTo(new Point(wrist - 15, palm + 1), new Point(wrist - 12, palm + 9), new Point(wrist - 5, palm + 9), true, false);
-                p.BezierTo(new Point(wrist + 2, palm + 10), new Point(wrist + 11, palm + 9), new Point(wrist + 11, palm + 2), true, false);
-                p.BezierTo(new Point(wrist + 11, palm - 4), new Point(wrist + 6, palm - 2), new Point(wrist + 7, palm - 8), true, false);
-                p.BezierTo(new Point(wrist + 7, top + .65 * rightSide),
-                    new Point(shoulder + 9 - 3 * stroke, top + .25 * rightSide), new Point(shoulder + 8, top), true, false);
-                p.LineTo(new Point(shoulder - 8, top), false, false);
+                Image.WritePixels(Bounds, frames[mix == 256 ? second : first], Stride, 0);
+                return;
             }
-            context.DrawGeometry(Foreleg, Outline, shape);
-            var toes = new StreamGeometry();
-            using (StreamGeometryContext p = toes.Open())
+            byte[] a = frames[first];
+            byte[] b = frames[second];
+            float[] flow = Motion(first, second);
+            double t = mix / 256.0;
+            for (int y = 0, i = 0, pixel = 0; y < Height; y++)
             {
-                foreach (int at in new[] { -5, 0, 5 })
+                for (int x = 0; x < Width; x++, pixel += 4, i += 2)
                 {
-                    p.BeginFigure(new Point(wrist + at, palm + 2), false, false);
-                    p.QuadraticBezierTo(new Point(wrist + at - .7, palm + 5), new Point(wrist + at, palm + 7.4), true, false);
+                    int ax = (int)Math.Round(x - t * flow[i]);
+                    int ay = (int)Math.Round(y - t * flow[i + 1]);
+                    int bx = (int)Math.Round(x + (1 - t) * flow[i]);
+                    int by = (int)Math.Round(y + (1 - t) * flow[i + 1]);
+                    bool insideA = ax >= 0 && ax < Width && ay >= 0 && ay < Height;
+                    bool insideB = bx >= 0 && bx < Width && by >= 0 && by < Height;
+                    int left = ay * Stride + ax * 4;
+                    int right = by * Stride + bx * 4;
+                    for (int channel = 0; channel < 4; channel++)
+                    {
+                        int u = insideA ? a[left + channel] : 0;
+                        int v = insideB ? b[right + channel] : 0;
+                        output[pixel + channel] = (byte)((u * (256 - mix) + v * mix + 128) >> 8);
+                    }
                 }
             }
-            context.DrawGeometry(null, Toes, toes);
+            Image.WritePixels(Bounds, output, Stride, 0);
         }
 
-        private static Brush Gradient(string light, string shade)
+        private float[] Motion(int first, int second)
         {
-            var converter = new BrushConverter();
-            var brush = new LinearGradientBrush(((SolidColorBrush)converter.ConvertFromString(light)).Color,
-                ((SolidColorBrush)converter.ConvertFromString(shade)).Color, 90);
-            brush.Freeze();
-            return brush;
-        }
-
-        private static Brush Feather(Point start, Point end, double fadeIn, double fadeOut)
-        {
-            var brush = new LinearGradientBrush
+            int key = first * (FrameCount + 1) + second;
+            float[] field;
+            if (motion.TryGetValue(key, out field)) return field;
+            field = new float[Width * Height * 2];
+            Point[] from = Anchors[first];
+            Point[] to = Anchors[second];
+            for (int y = 0, i = 0; y < Height; y++)
             {
-                MappingMode = BrushMappingMode.Absolute,
-                StartPoint = start,
-                EndPoint = end
-            };
-            brush.GradientStops.Add(new GradientStop(Colors.Transparent, 0));
-            brush.GradientStops.Add(new GradientStop(Colors.White, fadeIn));
-            if (fadeOut < 1)
-            {
-                brush.GradientStops.Add(new GradientStop(Colors.White, fadeOut));
-                brush.GradientStops.Add(new GradientStop(Colors.Transparent, 1));
+                for (int x = 0; x < Width; x++)
+                {
+                    double dx = 0, dy = 0, total = .7;
+                    for (int joint = 0; joint < from.Length; joint++)
+                    {
+                        double ox = x - (from[joint].X + to[joint].X) * .5;
+                        double oy = y - (from[joint].Y + to[joint].Y) * .5;
+                        double spread = joint == 0 ? 950 : 450;
+                        double falloff = 1 + (ox * ox + oy * oy) / spread;
+                        double weight = 8 / (falloff * falloff * falloff);
+                        dx += (to[joint].X - from[joint].X) * weight;
+                        dy += (to[joint].Y - from[joint].Y) * weight;
+                        total += weight;
+                    }
+                    field[i++] = (float)(dx / total);
+                    field[i++] = (float)(dy / total);
+                }
             }
-            brush.Freeze();
-            return brush;
+            motion.Add(key, field);
+            return field;
         }
 
-        private static Pen Stroke(string color, double width)
+        private static Point[] Points(int x, int y, int px, int py, int sx, int sy)
         {
-            var pen = new Pen((Brush)new BrushConverter().ConvertFromString(color), width)
+            return new[] { new Point(x, y), new Point(px, py), new Point(sx, sy) };
+        }
+
+        private static void LowerKeyPaw(byte[] frame, int center)
+        {
+            // Project the illustrated wrist toward the near edge of the keyboard at contact.
+            byte[] original = (byte[])frame.Clone();
+            for (int y = 109; y < 174; y++)
             {
-                StartLineCap = PenLineCap.Round,
-                EndLineCap = PenLineCap.Round
-            };
-            pen.Freeze();
-            return pen;
+                for (int x = center - 27; x <= center + 27; x++)
+                {
+                    double side = 1 - Ramp(13, 27, Math.Abs(x - center));
+                    double cover = 1 - Ramp(168, 174, y);
+                    double sampleY = y - 23 * Ramp(109, 163, y) * side;
+                    int row = (int)sampleY;
+                    double fraction = sampleY - row;
+                    int a = (y * Width + x) * 4;
+                    int b = (row * Width + x) * 4;
+                    for (int channel = 0; channel < 4; channel++)
+                    {
+                        double value = original[b + channel] + fraction * (original[b + Stride + channel] - original[b + channel]);
+                        frame[a + channel] = (byte)Math.Round(original[a + channel] + cover * (value - original[a + channel]));
+                    }
+                }
+            }
+        }
+
+        private static double Ramp(double start, double end, double value)
+        {
+            double t = Math.Max(0, Math.Min(1, (value - start) / (end - start)));
+            return t * t * (3 - 2 * t);
         }
     }
 }
